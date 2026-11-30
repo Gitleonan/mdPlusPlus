@@ -7,10 +7,12 @@ import sub from 'markdown-it-sub';
 import sup from 'markdown-it-sup';
 import { full as emoji } from 'markdown-it-emoji';
 import abbr from 'markdown-it-abbr';
+import deflist from 'markdown-it-deflist';
 import container from 'markdown-it-container';
 import { setupGitHubAlerts } from './github-alerts';
 import { setupCodeBlockTitle } from './code-features';
 import { setupMathDelimiters } from './math-delimiters';
+import { setupImageSize } from './image-size';
 
 const EXTERNAL_PROTO = /^(https?|ftp|mailto|tel):/i;
 const MD_EXT = /\.(md|markdown)(\?|#|$)/i;
@@ -119,6 +121,7 @@ function buildMarkdownIt(html: boolean): MarkdownIt {
     .use(sup)
     .use(emoji, { shortcuts: {} })
     .use(abbr)
+    .use(deflist)
     // ── 容器插件 ──
     .use(container, 'note', { render: containerRender('note') })
     .use(container, 'info', { render: containerRender('info') })
@@ -133,6 +136,7 @@ function buildMarkdownIt(html: boolean): MarkdownIt {
   tagLinks(md);
   setupGitHubAlerts(md);
   setupCodeBlockTitle(md);
+  setupImageSize(md);
 
   return md;
 }

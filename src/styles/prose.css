@@ -449,16 +449,18 @@ body.is-col-resizing {
 
 /* ── Checkbox (plume custom SVG) ─────────────────────────────── */
 
-.md-content .task-list-container {
+/* markdown-it-task-lists 给 <ul> 加的是 contains-task-list，
+   旧选择器 .task-list-container 从来匹配不到，复选框样式一直没生效。 */
+.md-content .contains-task-list {
   padding-left: 0;
   list-style: none;
 }
 
-.md-content .task-list-container .task-list-item {
+.md-content .contains-task-list .task-list-item {
   position: relative;
 }
 
-.md-content .task-list-container .task-list-item input {
+.md-content .contains-task-list .task-list-item input {
   position: absolute;
   top: 0.1em;
   left: -0.15em;
@@ -466,11 +468,11 @@ body.is-col-resizing {
   opacity: 0;
 }
 
-.md-content .task-list-container .task-list-item label {
+.md-content .contains-task-list .task-list-item label {
   margin-left: 1.2em;
 }
 
-.md-content .task-list-container .task-list-item label::before {
+.md-content .contains-task-list .task-list-item label::before {
   position: absolute;
   top: -0.1em;
   left: -0.15em;
@@ -486,7 +488,8 @@ body.is-col-resizing {
   transform: translateY(4px);
 }
 
-.md-content .task-list-container .task-list-item input:checked[disabled] + label::before {
+/* enabled:true 时 checkbox 不带 disabled，所以选择器不能要求 [disabled] */
+.md-content .contains-task-list .task-list-item input:checked + label::before {
   --icon: url('data:image/svg+xml,%3Csvg xmlns="http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg" width="1em" height="1em" viewBox="0 0 32 32"%3E%3Cpath fill="%23299764" d="M29.548 3.043a2.5 2.5 0 0 0-3.513.4L16 16.067l-3.508-4.414a2.5 2.5 0 0 0-3.915 3.112l5.465 6.875c.474.597 1.195.943 1.957.943s1.482-.35 1.957-.944L29.95 6.555c.86-1.08.68-2.654-.402-3.513zM24.5 24.5h-17v-17h12.756l2.385-3H6c-.83 0-1.5.67-1.5 1.5v20c0 .828.67 1.5 1.5 1.5h20a1.5 1.5 0 0 0 1.5-1.5V12.85l-3 3.774z"%2F%3E%3C%2Fsvg%3E');
 }
 
@@ -648,6 +651,62 @@ body.is-col-resizing {
   color: var(--alert-link, var(--accent));
 }
 
+/* Obsidian 折叠写法 > [!note]- / [!note]+ 渲染成 <details>：
+   summary 就是标题行，展开后正文与标题之间留出间距。 */
+.md-content details.github-alert {
+  padding: 0;
+}
+
+.md-content details.github-alert > .github-alert-title {
+  padding: 10px 14px;
+  margin: 0;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.md-content details.github-alert > .github-alert-title:hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.md-content details.github-alert[open] > .github-alert-title {
+  margin-bottom: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+.md-content details.github-alert > :not(summary) {
+  padding: 0 14px;
+}
+
+.md-content details.github-alert[open] > p:first-of-type {
+  padding-top: 10px;
+}
+
+.md-content details.github-alert > :last-child {
+  padding-bottom: 10px;
+}
+
+/* ── Definition Lists ───────────────────────────────────────── */
+
+.md-content dl {
+  margin: 16px 0;
+}
+
+.md-content dt {
+  margin-top: 10px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.md-content dt:first-child {
+  margin-top: 0;
+}
+
+.md-content dd {
+  margin: 4px 0 0 1.5em;
+  color: var(--fg-muted);
+}
+
 /* NOTE */
 .md-content .github-alert-note {
   --alert-bg: rgb(142 150 170 / 0.14);
@@ -803,6 +862,140 @@ body.is-col-resizing {
 }
 :root[data-theme="dark"] .md-content .md-container-caution {
   --container-bg: rgb(244 63 94 / 0.16);
+}
+
+/* ── Frontmatter 属性表（对齐 VS Code Properties 视图） ──────── */
+
+.md-content .md-props {
+  margin: 0 0 1.5em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  overflow: hidden;
+  font-size: 0.875em;
+}
+
+.md-content .md-props-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-weight: 600;
+  user-select: none;
+}
+
+.md-content .md-props-toggle {
+  opacity: 0.6;
+  font-size: 0.9em;
+}
+
+.md-content .md-props-title {
+  letter-spacing: 0.01em;
+}
+
+.md-content .md-props-body {
+  padding: 4px 0;
+}
+
+.md-content .md-props-row {
+  display: flex;
+  gap: 16px;
+  padding: 7px 14px;
+  align-items: flex-start;
+  line-height: 1.6;
+}
+
+.md-content .md-props-row + .md-props-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+/* 键列固定宽度，值列占满剩余空间并与键名左对齐 */
+.md-content .md-props-key {
+  flex: 0 0 30%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 4px;
+  color: var(--fg-muted);
+  word-break: break-word;
+}
+
+.md-content .md-props-icon {
+  flex: 0 0 1.1em;
+  opacity: 0.38;
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  text-align: center;
+}
+
+.md-content .md-props-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--fg);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.md-content .md-props-empty {
+  color: var(--fg-muted);
+  opacity: 0.6;
+}
+
+.md-content .md-props-list {
+  margin: 0;
+  padding-left: 1.2em;
+  list-style: disc;
+}
+
+.md-content .md-props-list li {
+  margin: 0;
+}
+
+.md-content .md-props-list li + li {
+  margin-top: 2px;
+}
+
+/* 嵌套映射：内部去掉外框，只保留键值对齐 */
+.md-content .md-props-nested {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.md-content .md-props-nested .md-props-row {
+  padding: 0;
+  border-top: none;
+  gap: 10px;
+}
+
+.md-content .md-props-nested .md-props-key {
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+
+.md-content .md-props-raw {
+  margin: 0;
+  padding: 12px 14px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  color: var(--fg-muted);
+}
+
+/* 窄屏下键值改为上下排布，避免值列被压得过窄 */
+@media (max-width: 720px) {
+  .md-content .md-props-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .md-content .md-props-key {
+    flex: 0 0 auto;
+  }
 }
 
 /* ── Details (折叠) ─────────────────────────────────────────── */

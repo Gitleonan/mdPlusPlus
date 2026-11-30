@@ -11,6 +11,7 @@ declare module 'markdown-it-emoji' {
 }
 declare module 'markdown-it-abbr';
 declare module 'markdown-it-container';
+declare module 'markdown-it-deflist';
 declare module '*.svg' {
   const src: string;
   export default src;

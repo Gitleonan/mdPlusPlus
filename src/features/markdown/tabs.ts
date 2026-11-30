@@ -23,7 +23,8 @@ function readTabMarker(node: Node): { title: string; hasBody: boolean } | null {
 }
 
 export function setupTabs(container: HTMLElement): void {
-  container.querySelectorAll<HTMLElement>('.md-tabs').forEach((tabs) => {
+  // ::: code-group 用同一套 @tab 机制，选择器一并匹配
+  container.querySelectorAll<HTMLElement>('.md-tabs, .md-code-group').forEach((tabs) => {
     if (tabs.dataset.mdTabsReady === 'true') return;
 
     const groups: TabGroup[] = [];
