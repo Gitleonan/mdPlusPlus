@@ -1,8 +1,11 @@
 name: CI
 
+# 只在开发期和 PR 阶段做质检：dev 分支推送 + 面向 main/dev 的 PR。
+# main 推送不重复跑——发版由 tag 触发的 Release 工作流做完整构建，
+# 同一份 commit 再跑一轮测试和编译检查纯属浪费。
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
     branches: [main, dev]
 
