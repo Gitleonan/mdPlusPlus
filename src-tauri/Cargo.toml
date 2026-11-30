@@ -1,6 +1,6 @@
 [package]
 name = "mdpp"
-version = "0.5.0"
+version = "0.5.1"
 description = "md++ — 轻量便捷的 Markdown 阅读器 (Windows / macOS)"
 authors = ["leonan"]
 license = "MIT"

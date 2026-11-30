@@ -49,3 +49,8 @@ docs/
 release-artifacts/
 tmp-repro/
 formula-syntax-test.md
+
+# 本地插件缓存
+.v2c/
+fm-test/
+.scratch/
