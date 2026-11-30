@@ -8,10 +8,17 @@ on:
 permissions:
   contents: write
 
-# 两个平台必须串行：tauri-action 生成 latest.json 时是「读现有文件 → 合并 platforms → 回写」，
-# 并行跑会互相覆盖，导致某个平台的更新条目丢失。Windows 先跑，macOS 依赖它。
+# 设计要点：
+# 1. 构建 job 只负责编译 + 打包，产物上传为 workflow artifact；
+# 2. 最后由 publish job 统一创建 release 并上传所有平台的产物。
+#
+# 这样做的原因：之前两个平台各自调用 tauri-action 写同一个 release，
+# 它既要创建 release 又要上传资产，还要合并 latest.json，
+# 一旦顺序或 draft 状态不匹配就会静默失败——出现「job 全绿但 release 没有资产」。
+# 把「构建」和「发布」拆开后，任一步失败都能在日志里直接看到。
+
 jobs:
-  release-windows:
+  build-windows:
     name: Build Windows
     runs-on: windows-latest
     steps:
@@ -45,51 +52,32 @@ jobs:
           [ -n "$PASS" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY_PASSWORD 为空"; exit 1; }
           echo "签名密钥长度 ${#KEY}，密码已设置"
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build NSIS bundle
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 更新包签名私钥：Settings → Secrets and variables → Actions 里配置
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        # 显式指定 nsis，避免 tauri.conf 里的 dmg/app 在 Windows 上被尝试打包
+        run: pnpm tauri build --bundles nsis
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          set -e
+          mkdir -p dist-release
+          find src-tauri/target/release/bundle/nsis -maxdepth 1 -type f \
+            \( -name '*.exe' -o -name '*.sig' \) -exec cp {} dist-release/ \;
+          echo "--- collected ---"
+          ls -la dist-release
+
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "md++ ${{ github.ref_name }}"
-          releaseBody: |
-            ## md++ ${{ github.ref_name }}
+          name: windows-bundle
+          path: dist-release/*
+          if-no-files-found: error
 
-            轻量便捷的 Markdown 阅读器。
-
-            ### Windows 下载
-
-            - **`.exe`（NSIS 安装包）** — 标准安装包，支持应用内自动更新
-
-            ### macOS 下载
-
-            - **DMG** — 标准 macOS 磁盘映像（Apple Silicon）
-
-            ### 系统要求
-
-            - Windows 10 1809+（需 WebView2 运行时，Win11 默认自带）
-            - macOS 11.0+ (Big Sur)
-
-            ### 关于自动更新
-
-            本版本起内置应用内更新检测。从 **0.4.2** 开始，之后的新版本会在应用内自动提示；
-            0.4.1 及更早版本没有该功能，需手动下载安装本版一次。
-
-            > 页面上的 `.sig`、`latest.json`、`.app.tar.gz` 是应用内自动更新所需的签名与元数据，无需手动下载。
-          releaseDraft: true
-          prerelease: false
-          # 生成 latest.json 供自动更新使用（应用会从 releases/latest/download/latest.json 读取）
-          includeUpdaterJson: true
-          # 本项目 Windows 只出 NSIS（不含 MSI 自动更新条目），这里保持与 bundle.targets 一致
-          updaterJsonPreferNsis: true
-
-  release-macos:
+  build-macos:
     name: Build macOS
     runs-on: macos-latest
-    # 串行 + 等 Windows 完成，避免 latest.json 并发读写互相覆盖
-    needs: release-windows
     steps:
       - uses: actions/checkout@v4
 
@@ -120,16 +108,172 @@ jobs:
           [ -n "$PASS" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY_PASSWORD 为空"; exit 1; }
           echo "签名密钥长度 ${#KEY}，密码已设置"
 
-      # 只出 Apple Silicon 构建：latest.json 里只会写 darwin-aarch64，
+      # 只出 Apple Silicon：latest.json 里只会写 darwin-aarch64，
       # Intel Mac 用户收不到自动更新，需手动下载。
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build app + dmg bundle
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --bundles app,dmg
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          set -e
+          mkdir -p dist-release
+          # DMG 供手动下载，.app.tar.gz + .sig 供应用内更新
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.sig' \) -exec cp {} dist-release/ \;
+          echo "--- collected ---"
+          ls -la dist-release
+
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "md++ ${{ github.ref_name }}"
-          releaseDraft: true
-          prerelease: false
-          includeUpdaterJson: true
+          name: macos-bundle
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: bundles
+
+      - name: List downloaded assets
+        run: |
+          find bundles -type f | sort
+
+      - name: Generate latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          node <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+            const p = path.join(dir, e.name);
+            return e.isDirectory() ? walk(p) : [p];
+          });
+          const files = walk('bundles');
+          const readSig = (target) => {
+            const sig = files.find((f) => path.basename(f) === `${target}.sig`);
+            if (!sig) {
+              console.error(`缺少签名文件 ${target}.sig，自动更新会失效`);
+              process.exit(1);
+            }
+            return fs.readFileSync(sig, 'utf8').trim();
+          };
+
+          const tag = process.env.TAG;
+          const repo = process.env.REPO;
+          const version = tag.replace(/^v/, '');
+          const url = (name) =>
+            `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`;
+
+          // 资产文件名由 tauri 生成，这里按后缀匹配，避免硬编码版本号
+          const nsis = files.find((f) => f.endsWith('.exe'));
+          const dmg = files.find((f) => f.endsWith('.dmg'));
+          const appTar = files.find((f) => f.endsWith('.app.tar.gz'));
+
+          if (!nsis || !dmg || !appTar) {
+            console.error('缺少必需的构建产物', { nsis, dmg, appTar });
+            process.exit(1);
+          }
+
+          const nsisName = path.basename(nsis);
+          const appTarName = path.basename(appTar);
+
+          const latest = {
+            version,
+            notes: '',
+            pub_date: new Date().toISOString(),
+            platforms: {
+              'windows-x86_64': { signature: readSig(nsisName), url: url(nsisName) },
+              'windows-x86_64-nsis': { signature: readSig(nsisName), url: url(nsisName) },
+              'darwin-aarch64': { signature: readSig(appTarName), url: url(appTarName) },
+              'darwin-aarch64-app': { signature: readSig(appTarName), url: url(appTarName) },
+            },
+          };
+
+          fs.writeFileSync('bundles/latest.json', JSON.stringify(latest, null, 2));
+          console.log(JSON.stringify(latest, null, 2));
+          EOF
+
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -e
+          # 先删掉可能残留的同名草稿，避免 id 冲突
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false || true
+          fi
+
+          # 把待上传文件收集成数组，避免文件名含空格时被拆开
+          mapfile -t ASSETS < <(find bundles -type f | sort)
+          echo "uploading ${#ASSETS[@]} files:"
+          printf '  %s\n' "${ASSETS[@]}"
+
+          cat > notes.md <<'NOTES'
+          ## md++ Release
+
+          轻量便捷的 Markdown 阅读器。
+
+          ### 本次更新
+
+          - **YAML Frontmatter**：文档开头的元数据渲染为 Properties 属性表（键值分行、类型图标），
+            支持数组、嵌套映射与块字符串；普通水平分割线不受影响
+          - **TOC 修复**：侧边栏目录不再显示 `**星号**`、`[链接](url)` 等原始标记
+          - **跨文件锚点**：`[x](other.md#section)` 打开后滚动到目标标题
+          - **图片尺寸**：`![](a.png =300x200)`（Typora / Obsidian 写法）
+          - **Obsidian Callout**：`> [!note] 自定义标题`、`> [!warning]-` 折叠
+          - **定义列表**：`Term` + `: Definition`
+          - 修复任务列表复选框样式、`::: code-group` 交互、
+            无前导竖线表格中行内代码被拆列
+
+          ### Windows 下载
+
+          - **`.exe`（NSIS 安装包）** — 标准安装包，支持应用内自动更新
+
+          ### macOS 下载
+
+          - **DMG** — 标准 macOS 磁盘映像（Apple Silicon）
+
+          ### 系统要求
+
+          - Windows 10 1809+（需 WebView2 运行时，Win11 默认自带）
+          - macOS 11.0+ (Big Sur)
+
+          > 页面上的 `.sig`、`latest.json`、`.app.tar.gz` 是应用内自动更新所需的签名与元数据，无需手动下载。
+          NOTES
+
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "md++ $TAG" \
+            --notes-file notes.md \
+            "${ASSETS[@]}"
+
+          echo "--- release assets ---"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+
+      - name: Verify assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -e
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          echo "$assets"
+          for want in latest.json .exe .dmg .sig; do
+            echo "$assets" | grep -q -- "$want" || { echo "::error::缺少资产: $want"; exit 1; }
+          done
+          echo "所有关键资产已就位"
