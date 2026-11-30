@@ -40,4 +40,14 @@ describe('extractToc', () => {
     expect(toc[0].id).toBe('开发进度记录');
     expect(toc[1].id).toBe('项目概况');
   });
+
+  it('strips inline Markdown so the sidebar shows plain text', () => {
+    const toc = extractToc('# Hello **world** and `code`\n## [Link](https://x.com)');
+    expect(toc.map((t) => t.text)).toEqual(['Hello world and code', 'Link']);
+  });
+
+  it('does not pick up frontmatter lines as headings', () => {
+    const toc = extractToc('---\ntitle: A\n---\n# Real');
+    expect(toc.map((t) => t.text)).toEqual(['Real']);
+  });
 });

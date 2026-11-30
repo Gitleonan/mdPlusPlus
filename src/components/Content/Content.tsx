@@ -13,6 +13,7 @@ import { useLightbox } from '../../hooks/useLightbox';
 import { smoothScrollTo } from '../../utils/smoothScroll';
 import { segmentHunks, groupChangeSegments } from '../../utils/diff';
 import { renderMarkdown } from '../../features/markdown/render';
+import { parseFrontMatter } from '../../features/markdown/frontmatter';
 import { highlightCodeBlocks } from '../../features/markdown/highlight';
 import { extractToc } from '../../features/markdown/toc';
 import { enhanceTables } from '../../features/markdown/table-resize';
@@ -25,7 +26,9 @@ interface ContentProps {
 }
 
 export function countMarkdownWords(source: string): number {
-  const cleaned = source
+  // frontmatter 是文档元数据，不属于正文内容，不参与字数统计
+  const body = parseFrontMatter(source)?.body ?? source;
+  const cleaned = body
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`]*`/g, ' ')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
@@ -64,6 +67,36 @@ export function getActiveHeadingId(container: HTMLElement, topOffset = 96): stri
     active = heading.id;
   }
   return active;
+}
+
+/**
+ * 跨文件链接的待滚动锚点：`[x](other.md#section)` 打开目标文件后，
+ * 需要等它渲染完再滚到对应标题。openTab 只接收路径，所以在这里暂存一程。
+ */
+const pendingAnchorByPath = new Map<string, string>();
+
+/** 路径比较用键：Windows 大小写不敏感，分隔符统一 */
+function anchorKey(filePath: string): string {
+  return filePath.replace(/\//g, '\\').toLowerCase();
+}
+
+/** 取出并清除该文件的待滚动锚点 */
+function takePendingAnchor(filePath: string): string | null {
+  const key = anchorKey(filePath);
+  const hash = pendingAnchorByPath.get(key) ?? null;
+  if (hash) pendingAnchorByPath.delete(key);
+  return hash;
+}
+
+/** 渲染完成后滚动到指定锚点；找不到标题就保持原位 */
+function scrollToAnchor(container: HTMLElement, hash: string): void {
+  const id = hash.replace(/^#/, '');
+  if (!id) return;
+  const target = container.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
+  if (!target) return;
+  requestAnimationFrame(() => {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -119,6 +152,10 @@ function attachPreviewInteractions(container: HTMLElement, filePath: string): ()
     }
     if (link.kind === 'mdFile') {
       const resolved = resolveLocalPath(filePath, link.path);
+      // 记下目标锚点：openTab 只认路径，滚动由渲染完成后的 effect 负责
+      if (link.hash) {
+        pendingAnchorByPath.set(anchorKey(resolved), decodeURIComponent(link.hash));
+      }
       useTabsStore
         .getState()
         .openTab(resolved)
@@ -164,10 +201,11 @@ function enhanceCodeBlocks(container: HTMLElement) {
     injectLineNumbers(wrapper, pre);
   });
 
-  // 处理未被包装的裸 <pre>
+  // 处理未被包装的裸 <pre>（frontmatter 属性表里的原文不是代码块，跳过）
   const pres = container.querySelectorAll('pre');
   pres.forEach((pre) => {
     if (pre.parentElement?.classList.contains('code-block-wrapper')) return;
+    if (pre.closest('.md-props')) return;
 
     const code = pre.querySelector('code');
     const langClass = code?.className || '';
@@ -516,7 +554,19 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
     const restoreScroll = !sameTab || previousHtmlRef.current !== tabHtml;
     previousHtmlRef.current = tabHtml;
     let restoring = restoreScroll;
-    if (restoreScroll) {
+
+    // 注入锚点 ID
+    injectAnchors(el, tab.toc);
+
+    // 从别的文件点 `other.md#section` 进来时，滚到目标标题。
+    // 放在 injectAnchors 之后，此时 id 才存在。
+    const pendingAnchor = takePendingAnchor(tab.filePath);
+    if (pendingAnchor) {
+      // 覆盖掉 scrollTop 恢复，以锚点为准
+      restoring = true;
+      scrollToAnchor(el, pendingAnchor);
+      requestAnimationFrame(() => { restoring = false; });
+    } else if (restoreScroll) {
       requestAnimationFrame(() => {
         el.scrollTop = useTabsStore.getState().getScrollTop(tab.id);
         setShowBackToTop(el.scrollTop > 300);
@@ -525,9 +575,6 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
         requestAnimationFrame(() => { restoring = false; });
       });
     }
-
-    // 注入锚点 ID
-    injectAnchors(el, tab.toc);
 
     // 增强代码块（复制按钮 + 语言标签）
     enhanceCodeBlocks(el);

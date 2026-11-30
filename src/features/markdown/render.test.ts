@@ -216,6 +216,17 @@ describe('renderMarkdown', () => {
     expect((html.match(/<td>/g) ?? []).length).toBe(2);
   });
 
+  it('protects inline-code pipes in tables without a leading pipe', () => {
+    const html = renderMarkdown('a | b\n--|--\n`x|y` | z');
+    expect(html).toContain('<code>x|y</code>');
+    expect((html.match(/<td>/g) ?? []).length).toBe(2);
+  });
+
+  it('leaves pipes in ordinary prose untouched', () => {
+    const html = renderMarkdown('use `a | b` in prose');
+    expect(html).toContain('<code>a | b</code>');
+  });
+
   it('escapes container titles instead of injecting HTML', () => {
     const html = renderMarkdown('::: note <img src=x onerror=alert(1)>\nbody\n:::');
     expect(html).toContain('&lt;img');
@@ -266,6 +277,44 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown(':smile:');
     // emoji 插件会将 :smile: 替换为对应的 emoji 字符或 HTML
     expect(html).toContain('😄');
+  });
+
+  // ── 图片尺寸 ──
+
+  it('applies width and height from the =WxH image suffix', () => {
+    expect(renderMarkdown('![](a.png =300x200)')).toContain(
+      '<img src="a.png" alt="" width="300" height="200">',
+    );
+  });
+
+  it('supports width-only and height-only image sizes', () => {
+    const widthOnly = renderMarkdown('![](a.png =300)');
+    expect(widthOnly).toContain('width="300"');
+    expect(widthOnly).not.toContain('height=');
+
+    const heightOnly = renderMarkdown('![](a.png =x200)');
+    expect(heightOnly).toContain('height="200"');
+    expect(heightOnly).not.toContain('width=');
+  });
+
+  it('leaves plain images and code spans untouched', () => {
+    expect(renderMarkdown('![](a.png)')).not.toContain('width=');
+    expect(renderMarkdown('`![](a.png =1x1)`')).toContain('<code>![](a.png =1x1)</code>');
+  });
+
+  // ── 定义列表 ──
+
+  it('renders definition lists', () => {
+    const html = renderMarkdown('Term\n: Definition');
+    expect(html).toContain('<dl');
+    expect(html).toContain('<dt>Term</dt>');
+    expect(html).toContain('<dd>Definition</dd>');
+  });
+
+  it('supports multiple terms and definitions', () => {
+    const html = renderMarkdown('Apple\n: 红\n: 也绿\n\nOrange\n: 橙');
+    expect(html.match(/<dt>/g)).toHaveLength(2);
+    expect(html.match(/<dd>/g)).toHaveLength(3);
   });
 
   // ── 综合测试：验证 test-features.md 中的关键语法 ──
@@ -325,5 +374,146 @@ HTML is great.
     // Abbreviation
     expect(html).toContain('<abbr');
     expect(html).toContain('Hyper Text Markup Language');
+  });
+});
+
+describe('YAML frontmatter', () => {
+  const SOURCE = '---\nname: task-record\ndescription: 测试描述\n---\n# Task\n';
+
+  it('does not render leading delimiters as an hr or setext heading', () => {
+    const html = renderMarkdown(SOURCE);
+    expect(html).not.toContain('<hr');
+    // YAML 行不能被当成 setext h2
+    expect(html).not.toMatch(/<h2[^>]*>[^<]*name: task-record/);
+  });
+
+  it('renders frontmatter as a properties table before the body', () => {
+    const html = renderMarkdown(SOURCE);
+    expect(html).toContain('md-props');
+    expect(html).toContain('Properties');
+    // 每个键独立成行，键与值分列
+    expect(html).toContain('md-props-key');
+    expect(html).toContain('md-props-value');
+    expect(html).toContain('name');
+    expect(html).toContain('task-record');
+    expect(html).toContain('description');
+    expect(html).toContain('测试描述');
+    // 正文标题仍然正常渲染，且出现在属性表之后
+    expect(html).toContain('<h1');
+    expect(html.indexOf('md-props')).toBeLessThan(html.indexOf('<h1'));
+  });
+
+  it('renders list and nested values in the properties table', () => {
+    const html = renderMarkdown(
+      '---\ntags:\n  - a\n  - b\nmeta:\n  author: leo\n---\n# Body',
+    );
+    expect(html).toContain('md-props-list');
+    expect(html).toContain('<li>a</li>');
+    expect(html).toContain('<li>b</li>');
+    expect(html).toContain('md-props-nested');
+    expect(html).toContain('author');
+    expect(html).toContain('leo');
+  });
+
+  it('accepts a blank line after the opening delimiter', () => {
+    const html = renderMarkdown('---\n\nname: x\n---\n# T');
+    expect(html).toContain('md-props');
+    expect(html).toContain('name');
+  });
+
+  it('accepts leading blank lines before the opening delimiter', () => {
+    const html = renderMarkdown('\n\n---\nname: x\n---\n# T');
+    expect(html).toContain('md-props');
+  });
+
+  it('requires a key-value line between the delimiters', () => {
+    // 纯文本块不是 YAML，保持为分割线 + 正文
+    const html = renderMarkdown('---\ntext without colon\n---\n# T');
+    expect(html).not.toContain('md-props');
+    expect(html).toContain('<hr');
+  });
+
+  it('escapes YAML instead of parsing it as markdown or HTML', () => {
+    const html = renderMarkdown('---\ntitle: <img src=x onerror=alert(1)>\n---\nBody');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;img');
+  });
+
+  it('keeps TOC free of frontmatter lines', () => {
+    const document = renderMarkdownDocument(SOURCE);
+    expect(document.toc.map((item) => item.text)).toEqual(['Task']);
+  });
+
+  it('handles CRLF and a body-less document', () => {
+    const crlf = renderMarkdown('---\r\nname: x\r\n---\r\n# Hello');
+    expect(crlf).toContain('md-props');
+    expect(crlf).toContain('<h1');
+
+    const onlyMeta = renderMarkdown('---\nname: x\n---');
+    expect(onlyMeta).toContain('md-props');
+  });
+
+  it('leaves an unclosed leading --- as ordinary markdown', () => {
+    const html = renderMarkdown('---\njust text\n');
+    expect(html).toContain('<hr');
+    expect(html).not.toContain('md-props');
+  });
+
+  it('does not treat --- inside the document body as frontmatter', () => {
+    const html = renderMarkdown('# Title\n\n---\n\nBody');
+    expect(html).not.toContain('md-props');
+    expect(html).toContain('<hr');
+  });
+
+  it('does not swallow a document whose opening --- is a horizontal rule', () => {
+    // 普通水平分割线不含键值对，不能被当成 frontmatter
+    const html = renderMarkdown('---\n\n# Title\n\nSome text\n\n---\n\nmore');
+    expect(html).not.toContain('md-props');
+    expect(html).toContain('<h1');
+    expect(html).toContain('Some text');
+    expect(html).toContain('more');
+  });
+});
+
+describe('Obsidian callouts', () => {
+  it('keeps GitHub-style alerts working', () => {
+    const html = renderMarkdown('> [!NOTE]\n> Alert content');
+    expect(html).toContain('github-alert-note');
+    expect(html).toContain('<p class="github-alert-title">Note</p>');
+    expect(html).toContain('Alert content');
+  });
+
+  it('accepts lowercase types', () => {
+    expect(renderMarkdown('> [!note]\n> x')).toContain('github-alert-note');
+  });
+
+  it('uses a custom title and keeps its inline formatting', () => {
+    const html = renderMarkdown('> [!tip] **Read** `this`\n> body');
+    expect(html).toContain('github-alert-tip');
+    expect(html).toContain('<strong>Read</strong>');
+    expect(html).toContain('<code>this</code>');
+    // 标题不能重复出现在正文里
+    expect(html.match(/Read/g)).toHaveLength(1);
+  });
+
+  it('renders foldable callouts as details', () => {
+    const collapsed = renderMarkdown('> [!warning]-\n> hidden');
+    expect(collapsed).toContain('<details class="github-alert github-alert-warning">');
+    expect(collapsed).not.toContain('open');
+    expect(collapsed).toContain('<summary class="github-alert-title">Warning</summary>');
+
+    const expanded = renderMarkdown('> [!warning]+ Hi\n> shown');
+    expect(expanded).toContain('open');
+    expect(expanded).toContain('<summary class="github-alert-title">Hi</summary>');
+  });
+
+  it('leaves unknown types as a plain blockquote', () => {
+    const html = renderMarkdown('> [!foo]\n> x');
+    expect(html).toContain('<blockquote');
+    expect(html).not.toContain('github-alert');
+  });
+
+  it('does not nest the title inside a paragraph', () => {
+    expect(renderMarkdown('> [!NOTE]\n> body')).not.toContain('<p>\n<p class="github-alert-title"');
   });
 });

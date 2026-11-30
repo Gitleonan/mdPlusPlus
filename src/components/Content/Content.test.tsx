@@ -34,6 +34,13 @@ describe('countMarkdownWords', () => {
 
     expect(countMarkdownWords(source)).toBe(13);
   });
+
+  it('excludes YAML frontmatter metadata from the count', () => {
+    const body = '# 开发进度记录\n\n完成 export PDF and smooth scroll.\n\n`ignoredCode()`';
+    const withFrontMatter = `---\nname: task-record\ndescription: 测试描述 metadata\n---\n${body}`;
+
+    expect(countMarkdownWords(withFrontMatter)).toBe(countMarkdownWords(body));
+  });
 });
 
 describe('getActiveHeadingId', () => {
