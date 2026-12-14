@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, StickyNote } from 'lucide-react';
+import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, StickyNote, Timer } from 'lucide-react';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { useEditStore } from '../../stores/editStore';
@@ -16,6 +16,7 @@ interface TitleBarProps {
   onExport: () => void;
   onAbout: () => void;
   onThemeManager: () => void;
+  onTabAutoClose: () => void;
 }
 
 interface TabMenuState {
@@ -46,7 +47,7 @@ function clampMenuToViewport(x: number, y: number, itemCount: number, hasSeparat
   };
 }
 
-export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
+export function TitleBar({ onExport, onAbout, onThemeManager, onTabAutoClose }: TitleBarProps) {
   const {
     tabs,
     activeTabId,
@@ -310,7 +311,7 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
           className={`titlebar-tool-btn titlebar-icon-btn ${moreMenu ? 'titlebar-tool-active' : ''}`}
           onClick={(e) => {
             e.stopPropagation();
-            const { x, y } = clampMenuToViewport(e.clientX, e.clientY, 3, true);
+            const { x, y } = clampMenuToViewport(e.clientX, e.clientY, 4, true);
             setMoreMenu({ x, y });
           }}
           aria-label="更多选项"
@@ -356,6 +357,10 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
               <button role="menuitem" onClick={() => { setMoreMenu(null); toggleEphemeral(); }}>
                 <Ghost size={13} strokeWidth={1.6} />
                 {isEphemeral ? '关闭无痕会话' : '开启无痕会话'}
+              </button>
+              <button role="menuitem" onClick={() => { setMoreMenu(null); onTabAutoClose(); }}>
+                <Timer size={13} strokeWidth={1.6} />
+                标签页自动回收…
               </button>
               <div className="tab-context-menu-separator" />
               <button role="menuitem" onClick={() => { setMoreMenu(null); onAbout(); }}>

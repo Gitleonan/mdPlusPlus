@@ -38,6 +38,7 @@ describe('TitleBar tab context menu', () => {
         onExport={vi.fn()}
         onAbout={vi.fn()}
         onThemeManager={vi.fn()}
+        onTabAutoClose={vi.fn()}
       />,
     );
 

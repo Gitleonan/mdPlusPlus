@@ -19,6 +19,8 @@ export interface Tab {
   isLazy?: boolean;
   /** 读取失败的原因；此时 source 为空，禁止进入编辑以免覆盖磁盘原文件 */
   loadError?: string;
+  /** 钉住标记：自动回收跳过该标签 */
+  pinned?: boolean;
 }
 
 export interface RecentFile {

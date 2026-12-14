@@ -13,6 +13,7 @@ import { ExportPdfModal } from './components/ExportPdfModal/ExportPdfModal';
 import { AboutModal } from './components/AboutModal/AboutModal';
 import { UpdateDialog } from './components/UpdateDialog/UpdateDialog';
 import { ThemeManager } from './components/ThemeManager/ThemeManager';
+import { TabAutoCloseModal } from './components/TabAutoCloseModal/TabAutoCloseModal';
 import { useTabsStore } from './stores/tabsStore';
 import { useEditStore } from './stores/editStore';
 import { useZenStore } from './stores/zenStore';
@@ -23,6 +24,7 @@ import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useRevisionShortcuts } from './hooks/useRevisionShortcuts';
 import { useUpdater } from './hooks/useUpdater';
 import { useUnsavedCloseGuard } from './hooks/useUnsavedCloseGuard';
+import { useTabAutoClose } from './hooks/useTabAutoClose';
 import { useRevisionStore } from './stores/revisionStore';
 import { useAnnotationStore } from './stores/annotationStore';
 import { normalizeQuote } from './features/annotations/anchor';
@@ -41,6 +43,7 @@ export default function App() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [themeManagerOpen, setThemeManagerOpen] = useState(false);
+  const [tabAutoCloseOpen, setTabAutoCloseOpen] = useState(false);
 
   useOpenFile();
   useThemeInit();
@@ -48,6 +51,7 @@ export default function App() {
   useRevisionShortcuts();
   useUpdater();
   useUnsavedCloseGuard();
+  useTabAutoClose();
 
   const contentRef = useRef<HTMLDivElement>(null);
   const hasTabs = useTabsStore((s) => s.tabs.length > 0);
@@ -145,6 +149,7 @@ export default function App() {
         onExport={requestExport}
         onAbout={() => setAboutOpen(true)}
         onThemeManager={() => setThemeManagerOpen(true)}
+        onTabAutoClose={() => setTabAutoCloseOpen(true)}
       />}
       {hasTabs && activeTab && !isEditing && !isZen && <SearchBar contentRef={contentRef} />}
       <div className="app-body">
@@ -202,6 +207,10 @@ export default function App() {
       <ThemeManager
         open={themeManagerOpen}
         onClose={() => setThemeManagerOpen(false)}
+      />
+      <TabAutoCloseModal
+        open={tabAutoCloseOpen}
+        onClose={() => setTabAutoCloseOpen(false)}
       />
       <UpdateDialog />
     </div>

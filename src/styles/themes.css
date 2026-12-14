@@ -2152,6 +2152,35 @@ html.view-transitioning *::after {
   cursor: not-allowed;
 }
 
+/* ── Tab Auto Close ─────────────────────────────────────────── */
+
+.tab-auto-close-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.tab-auto-close-row input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+.tab-auto-close-minutes {
+  width: 72px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.tab-auto-close-minutes:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ── About Modal — Double-Bezel ──────────────────────────────── */
 
 .about-overlay {
