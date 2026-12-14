@@ -32,7 +32,10 @@ dirs = "5"
 # Windows 文件关联：删除残留 UserChoice 后用 SHChangeNotify 刷新 Shell 关联与图标缓存。
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
   "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 # 单实例：桌面端拦截第二次启动，把 argv 转发给已运行实例，新进程自动退出。

@@ -2,10 +2,17 @@ import { render, screen, act, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useRevisionStore } from '../../stores/revisionStore';
+import {
+  resetDiscardConfirmForTests,
+  useDiscardConfirmStore,
+} from '../../stores/discardConfirmStore';
+import { useToastStore } from '../../stores/toastStore';
+import { openLocalPath } from '../../ipc/opener';
 import { countMarkdownWords, getActiveHeadingId, Content } from './Content';
 
 vi.mock('../../ipc/files', () => ({
   resolveImages: vi.fn().mockResolvedValue(undefined),
+  syncImageScope: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../../features/markdown/mermaid', () => ({
@@ -13,11 +20,14 @@ vi.mock('../../features/markdown/mermaid', () => ({
 }));
 
 vi.mock('../../ipc/opener', () => ({
-  openExternalUrl: vi.fn(),
-  openLocalPath: vi.fn(),
+  openExternalUrl: vi.fn().mockResolvedValue(undefined),
+  openLocalPath: vi.fn().mockResolvedValue(undefined),
 }));
 
 beforeEach(() => {
+  resetDiscardConfirmForTests();
+  useToastStore.setState({ toasts: [] });
+  vi.mocked(openLocalPath).mockClear();
   useTabsStore.setState({ tabs: [], activeTabId: null });
   useRevisionStore.setState({
     isRevisionMode: false,
@@ -255,4 +265,62 @@ describe('Content', () => {
     });
   });
 
+  it('blocks dangerous local file links and confirms ordinary local files before opening', async () => {
+    useTabsStore.setState({
+      activeTabId: 'tab-links',
+      tabs: [{
+        id: 'tab-links',
+        filePath: 'C:\\docs\\note.md',
+        fileName: 'note.md',
+        source: '[bad](./run.sh) [pdf](./spec.pdf)',
+        html: '<p><a href="./run.sh">bad</a> <a href="./spec.pdf">pdf</a></p>',
+        highlightComplete: true,
+        toc: [],
+        tocExpanded: {},
+        isLoading: false,
+      }],
+    });
+
+    const { container } = render(<Content />);
+
+    fireEvent.click(container.querySelector('a[href="./run.sh"]')!);
+    expect(openLocalPath).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toasts[0]?.type).toBe('error');
+
+    fireEvent.click(container.querySelector('a[href="./spec.pdf"]')!);
+    expect(openLocalPath).not.toHaveBeenCalled();
+    expect(useDiscardConfirmStore.getState().request?.danger).toBe(false);
+
+    act(() => useDiscardConfirmStore.getState().resolve(true));
+    await waitFor(() => {
+      expect(openLocalPath).toHaveBeenCalledWith('C:\\docs\\spec.pdf');
+    });
+  });
+
+  it('scrolls directly on same-file anchor links with literal percent signs', async () => {
+    const scrollIntoView = vi.fn();
+    useTabsStore.setState({
+      activeTabId: 'tab-anchor',
+      tabs: [{
+        id: 'tab-anchor',
+        filePath: 'C:\\docs\\note.md',
+        fileName: 'note.md',
+        source: '# 100%\n\n[self](./note.md#100%)',
+        html: '<h1 id="100%">100%</h1><p><a href="./note.md#100%">self</a></p>',
+        highlightComplete: true,
+        toc: [{ id: '100%', text: '100%', level: 1 }],
+        tocExpanded: {},
+        isLoading: false,
+      }],
+    });
+
+    const { container } = render(<Content />);
+    const heading = container.querySelector('h1')!;
+    heading.scrollIntoView = scrollIntoView;
+
+    fireEvent.click(container.querySelector('a')!);
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalled();
+    });
+  });
 });

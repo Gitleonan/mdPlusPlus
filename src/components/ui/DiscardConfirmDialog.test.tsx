@@ -41,4 +41,21 @@ describe('DiscardConfirmDialog', () => {
 
     await expect(answer).resolves.toBe(true);
   });
+
+  it('renders a neutral primary button when danger is false', async () => {
+    render(<DiscardConfirmDialog />);
+    act(() => {
+      void useDiscardConfirmStore.getState().ask(
+        '用系统应用打开此文件？',
+        '即将打开：C:\\docs\\spec.pdf',
+        '打开',
+        { danger: false },
+      );
+    });
+
+    const confirm = await screen.findByRole('button', { name: '打开' });
+    expect(confirm.className).toContain('primary');
+    expect(confirm.className).not.toContain('danger');
+  });
 });
+

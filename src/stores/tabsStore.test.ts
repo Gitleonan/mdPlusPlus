@@ -499,4 +499,25 @@ describe('tabsStore', () => {
     const s = useTabsStore.getState();
     expect(s.tabs.find((t) => t.id === s.activeTabId)?.filePath).toBe('C:\\b.md');
   });
+
+  it('invokes sync_image_scope alongside watch_files when the tab set changes', async () => {
+    await useTabsStore.getState().openTab('C:/dir-a/a.md');
+    expect(invokeMock).toHaveBeenCalledWith('sync_image_scope', {
+      paths: ['C:\\dir-a\\a.md'],
+      generation: expect.any(Number),
+    });
+
+    await useTabsStore.getState().openTab('C:/dir-b/b.md');
+    expect(invokeMock).toHaveBeenCalledWith('sync_image_scope', {
+      paths: ['C:\\dir-a\\a.md', 'C:\\dir-b\\b.md'],
+      generation: expect.any(Number),
+    });
+
+    const firstId = useTabsStore.getState().tabs[0].id;
+    await useTabsStore.getState().closeTab(firstId);
+    expect(invokeMock).toHaveBeenCalledWith('sync_image_scope', {
+      paths: ['C:\\dir-b\\b.md'],
+      generation: expect.any(Number),
+    });
+  });
 });

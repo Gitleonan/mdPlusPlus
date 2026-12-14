@@ -315,6 +315,32 @@ describe('export', () => {
     expect(html).not.toContain('data-image-src');
   });
 
+  it('keeps dark-mode screen styles and only forces light colors inside print media', () => {
+    const html = buildStandaloneHtml('<p>dark</p>', '', 'dark');
+    expect(html).toContain('data-theme="dark"');
+    const printAt = html.indexOf('@media print');
+    expect(printAt).toBeGreaterThan(0);
+    expect(html.slice(0, printAt)).not.toMatch(/html,\s*body\s*\{[^}]*background:\s*#ffffff/s);
+    expect(html.slice(printAt)).toMatch(/background:\s*#ffffff\s*!important/);
+  });
+
+  it('escapes closing style tags in interpolated CSS including custom themes', () => {
+    const injected = '</style><script>alert(1)</script></StYlE>';
+    const el = document.createElement('style');
+    el.id = 'custom-theme-css';
+    el.textContent = injected;
+    document.head.appendChild(el);
+
+    try {
+      const html = buildStandaloneHtml('<p>x</p>', injected, 'light');
+      expect(html).toContain('<\\/style');
+      expect(html).not.toContain('</style><script>alert(1)</script>');
+      expect(html.toLowerCase()).not.toContain('</style><script>');
+    } finally {
+      el.remove();
+    }
+  });
+
   it('does not read images when the save dialog is cancelled', async () => {
     saveMock.mockResolvedValue(null);
     const root = document.createElement('div');

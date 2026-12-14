@@ -12,7 +12,7 @@ export function DiscardConfirmDialog() {
       title={request?.title ?? ''}
       message={request?.message ?? ''}
       confirmText={request?.confirmText}
-      danger
+      danger={request?.danger ?? true}
       onConfirm={() => resolve(true)}
       onClose={() => resolve(false)}
     />

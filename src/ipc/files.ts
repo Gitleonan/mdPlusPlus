@@ -18,11 +18,21 @@ interface ResolvedImage {
   url: string | null;
 }
 
+let imageScopeGeneration = 0;
+let imageScopeInFlight: Promise<void> | null = null;
+let watchFilesInFlight: Promise<void> | null = null;
+
+/** 等待最近一次 ImageScope 同步完成，避免新开标签的首批图片请求早于白名单注册到达 Rust。 */
+export function waitForImageScopeSync(): Promise<void> {
+  return imageScopeInFlight ?? Promise.resolve();
+}
+
 /** 读取文档目录内的图片并返回 data URL；失败项不返回。 */
 export async function readImagesAsDataUrls(
   mdFilePath: string,
   srcs: string[],
 ): Promise<Map<string, string>> {
+  await waitForImageScopeSync();
   return new Map(
     await invoke<Array<[string, string]>>('read_images_as_data_urls', {
       mdFilePath,
@@ -39,6 +49,7 @@ export async function resolveImageUrls(
   mdFilePath: string,
   srcs: string[],
 ): Promise<Map<string, string | null>> {
+  await waitForImageScopeSync();
   const resolved = await invoke<ResolvedImage[]>('resolve_image_urls', { mdFilePath, srcs });
   return new Map(resolved.map((item) => [item.src, item.url]));
 }
@@ -81,9 +92,29 @@ export const IMAGE_PLACEHOLDER =
       + '</svg>',
   );
 
-/** 设置要监听的文件路径列表（调用 Rust watch_files 命令） */
+/** 设置要监听的文件路径列表（调用 Rust watch_files 命令，有在途请求时自动串行防乱序） */
 export async function watchFiles(paths: string[]): Promise<void> {
-  await invoke('watch_files', { paths });
+  const run = () => invoke<void>('watch_files', { paths });
+  const next = watchFilesInFlight ? watchFilesInFlight.then(run, run) : run();
+  const tracked = next.catch(() => {});
+  watchFilesInFlight = tracked;
+  void tracked.finally(() => {
+    if (watchFilesInFlight === tracked) watchFilesInFlight = null;
+  });
+  await next;
+}
+
+/** 把当前打开文档的目录同步到 Rust ImageScope（有在途请求时自动串行 + 单调代数，防乱序覆盖新开标签） */
+export async function syncImageScope(paths: string[]): Promise<void> {
+  const generation = ++imageScopeGeneration;
+  const run = () => invoke<void>('sync_image_scope', { paths, generation });
+  const next = imageScopeInFlight ? imageScopeInFlight.then(run, run) : run();
+  const tracked = next.catch(() => {});
+  imageScopeInFlight = tracked;
+  void tracked.finally(() => {
+    if (imageScopeInFlight === tracked) imageScopeInFlight = null;
+  });
+  await next;
 }
 
 /** 写入文件文本内容 */

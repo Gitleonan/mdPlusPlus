@@ -44,8 +44,13 @@ pub async fn add_recent(app: tauri::AppHandle, file: RecentFile) -> Result<(), S
     list.retain(|f| f.path != file.path);
     list.insert(0, file);
     list.truncate(20);
-    fs::write(&p, serde_json::to_string_pretty(&list).unwrap()).map_err(|e| e.to_string())?;
-    Ok(())
+    persist_recent(&p, &list)
+}
+
+/// 把最近文件列表原子写入 `recent.json`。
+fn persist_recent(path: &std::path::Path, list: &[RecentFile]) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    crate::commands::files::atomic_write(path, json.as_bytes())
 }
 
 #[cfg(test)]
@@ -79,5 +84,35 @@ mod tests {
         let json = serde_json::to_string(&decoded).unwrap();
         assert!(json.contains(r#""lastOpenedAt":"#), "实际输出: {json}");
         assert!(!json.contains("last_opened_at"), "实际输出: {json}");
+    }
+
+    #[test]
+    fn persist_recent_uses_atomic_write_without_leftover_temp() {
+        let dir = std::env::temp_dir().join(format!(
+            "mdpp-recent-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("recent.json");
+        let list = vec![RecentFile {
+            path: "/docs/a.md".to_string(),
+            name: "a.md".to_string(),
+            last_opened_at: 1,
+        }];
+        persist_recent(&path, &list).unwrap();
+        let decoded: Vec<RecentFile> =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].name, "a.md");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".mdpp.tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

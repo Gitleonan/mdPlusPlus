@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Tab } from '../types';
 import { renderMarkdownDocument } from '../features/markdown/render';
 import { hasCodeBlocks, highlightCodeBlocksChunked } from '../features/markdown/highlight';
-import { readFile, watchFiles } from '../ipc/files';
+import { readFile, syncImageScope, watchFiles } from '../ipc/files';
 import { isMac } from '../utils/platform';
 import { useEphemeralStore } from './ephemeralStore';
 import { useEditStore } from './editStore';
@@ -173,11 +173,14 @@ export function scheduleHighlight(
   });
 }
 
-/** 同步标签页路径到 Rust watcher，让外部编辑时能自动刷新 */
+/** 同步标签页路径到 Rust watcher 与 ImageScope，让外部编辑刷新且及时收回关闭目录的图片权限 */
 function syncWatcherFromTabs(tabs: Tab[]) {
   const paths = tabs.map((t) => t.filePath);
   watchFiles(paths).catch(() => {
     // 忽略：Tauri 命令可能还没注册（开发时前端先启动）
+  });
+  syncImageScope?.(paths)?.catch(() => {
+    // 同上：开发时前端可能早于命令注册
   });
 }
 
