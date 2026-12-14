@@ -59,6 +59,11 @@ function getActiveThemeCss(): string {
   return el?.textContent || '';
 }
 
+/** 避免自定义 CSS 里的 `</style` 提前闭合导出文档的 style 元素。 */
+export function escapeStyleContent(css: string): string {
+  return css.replace(/<\/(style)/gi, '<\\/$1');
+}
+
 /** 生成独立 HTML 文件。 */
 export function buildStandaloneHtml(
   contentHtml: string,
@@ -73,11 +78,11 @@ export function buildStandaloneHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>md++ export</title>
   <style>
-    ${exportKatexCss}
-    ${BASE_CSS}
-    ${css}
-    ${getActiveThemeCss()}
-    ${PRINT_CSS}
+    ${escapeStyleContent(exportKatexCss)}
+    ${escapeStyleContent(BASE_CSS)}
+    ${escapeStyleContent(css)}
+    ${escapeStyleContent(getActiveThemeCss())}
+    ${escapeStyleContent(PRINT_CSS)}
   </style>
 </head>
 <body class="md-content">${contentHtml}</body>
@@ -400,17 +405,17 @@ body {
  * - 代码块、表格、Mermaid SVG 禁止跨页断开
  */
 const PRINT_CSS = `
-  html, body {
-    background: #ffffff !important;
-    color: rgb(35 35 40) !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
   @page {
     size: A4;
     margin: 18mm 16mm;
   }
   @media print {
+    html, body {
+      background: #ffffff !important;
+      color: rgb(35 35 40) !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     body.md-content {
       max-width: none;
       margin: 0;

@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { AlignCenter, ChevronUp, Maximize2, X } from 'lucide-react';
-import { useTabsStore } from '../../stores/tabsStore';
+import { normalizePathKey, useTabsStore } from '../../stores/tabsStore';
 import { useZenStore } from '../../stores/zenStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { countChangeSegments, useRevisionStore } from '../../stores/revisionStore';
+import { useDiscardConfirmStore } from '../../stores/discardConfirmStore';
+import { useToastStore } from '../../stores/toastStore';
 import { resolveImages } from '../../ipc/files';
 import { openExternalUrl, openLocalPath } from '../../ipc/opener';
 import { renderMermaidInContainer } from '../../features/markdown/mermaid';
 import { injectAnchors } from '../../features/markdown/anchors';
-import { classifyLink, resolveLocalPath } from '../../features/markdown/links';
+import { classifyLink, isDangerousLocalFile, resolveLocalPath } from '../../features/markdown/links';
 import { useLightbox } from '../../hooks/useLightbox';
 import { smoothScrollTo } from '../../utils/smoothScroll';
 import { segmentHunks, groupChangeSegments } from '../../utils/diff';
@@ -75,14 +77,9 @@ export function getActiveHeadingId(container: HTMLElement, topOffset = 96): stri
  */
 const pendingAnchorByPath = new Map<string, string>();
 
-/** 路径比较用键：Windows 大小写不敏感，分隔符统一 */
-function anchorKey(filePath: string): string {
-  return filePath.replace(/\//g, '\\').toLowerCase();
-}
-
 /** 取出并清除该文件的待滚动锚点 */
 function takePendingAnchor(filePath: string): string | null {
-  const key = anchorKey(filePath);
+  const key = normalizePathKey(filePath);
   const hash = pendingAnchorByPath.get(key) ?? null;
   if (hash) pendingAnchorByPath.delete(key);
   return hash;
@@ -152,19 +149,40 @@ function attachPreviewInteractions(container: HTMLElement, filePath: string): ()
     }
     if (link.kind === 'mdFile') {
       const resolved = resolveLocalPath(filePath, link.path);
-      // 记下目标锚点：openTab 只认路径，滚动由渲染完成后的 effect 负责
+      // classifyLink 已解码 hash；同文件直接滚，避免把 pending 锚点写进别的路径。
+      if (normalizePathKey(resolved) === normalizePathKey(filePath)) {
+        if (link.hash) scrollToAnchor(container, link.hash);
+        return;
+      }
+      const pendingKey = normalizePathKey(resolved);
       if (link.hash) {
-        pendingAnchorByPath.set(anchorKey(resolved), decodeURIComponent(link.hash));
+        pendingAnchorByPath.set(pendingKey, link.hash);
       }
       useTabsStore
         .getState()
         .openTab(resolved)
-        .catch((err) => console.error('[link] openTab failed', err));
+        .catch((err) => {
+          pendingAnchorByPath.delete(pendingKey);
+          console.error('[link] openTab failed', err);
+        });
       return;
     }
     if (link.kind === 'localFile') {
       const resolved = resolveLocalPath(filePath, link.path);
-      openLocalPath(resolved).catch((err) => console.error('[link] openPath failed', err));
+      if (isDangerousLocalFile(resolved)) {
+        useToastStore.getState().push('出于安全考虑，已阻止打开该本地文件', 'error');
+        return;
+      }
+      void useDiscardConfirmStore.getState().ask(
+        '用系统应用打开此文件？',
+        `即将打开：${resolved}`,
+        '打开',
+        { danger: false },
+      ).then((ok) => {
+        if (ok) {
+          openLocalPath(resolved).catch((err) => console.error('[link] openPath failed', err));
+        }
+      });
     }
   };
   container.addEventListener('click', onLinkClick);

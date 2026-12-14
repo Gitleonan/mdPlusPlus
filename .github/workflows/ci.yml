@@ -60,6 +60,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       # 只做编译检查：--no-bundle 跳过打包与 updater 签名，
       # 因此这个 job 不需要签名密钥，也不会因缺少密钥而失败
       - uses: tauri-apps/tauri-action@v0

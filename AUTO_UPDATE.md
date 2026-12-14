@@ -18,12 +18,13 @@ https://github.com/Gitleonan/mdPlusPlus/releases/latest/download/latest.json
 
 ```json
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "pub_date": "2026-11-24T08:00:00Z",
   "platforms": {
+    "windows-x86_64": { "signature": "...", "url": "https://github.com/.../md++_x64-setup.exe" },
+    "windows-x86_64-nsis": { "signature": "...", "url": "https://github.com/.../md++_x64-setup.exe" },
     "darwin-aarch64": { "signature": "...", "url": "https://github.com/.../md++.app.tar.gz" },
-    "darwin-x86_64":  { "signature": "...", "url": "https://github.com/.../md++.app.tar.gz" },
-    "windows-x86_64": { "signature": "...", "url": "https://github.com/.../md++_x64-setup.exe" }
+    "darwin-aarch64-app": { "signature": "...", "url": "https://github.com/.../md++.app.tar.gz" }
   }
 }
 ```
@@ -112,13 +113,16 @@ git tag v0.5.0
 git push origin v0.5.0
 ```
 
-CI 随后：
+CI 随后（`build-windows` 与 `build-macos` **并行**，再交给 `publish`）：
 
-1. **Windows** job 构建 NSIS 安装包，上传 `.exe` + `.exe.sig` + `latest.json`（Draft Release）
-2. **macOS** job 等 Windows 完成后，构建 Universal（Apple Silicon + Intel）包，同样上传并**合并**进 `latest.json`
-3. 你在 GitHub 上审阅 Draft Release → 点 **Publish release**
+1. **Windows** job 构建 NSIS 安装包，把 `.exe` + `.exe.sig` 上传为 workflow artifact
+2. **macOS** job 在 `macos-latest` 上构建 Apple Silicon 包（`darwin-aarch64` 的 `.app.tar.gz` / `.dmg` + `.sig`），同样上传 artifact
+3. **publish** job 下载两端产物，生成 `latest.json`，用 `gh release create --draft --generate-notes` 创建 Draft Release 并上传全部资产
+4. 你在 GitHub 上审阅 Draft Release → 点 **Publish release**
 
 **只有 Publish 之后，用户才会收到更新提示。** 这是有意为之：让你能先检查构建产物再放量。
+
+签名密钥密码可以为空：`TAURI_SIGNING_PRIVATE_KEY` 必须有值，`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 留空时 Validate signing secrets 会打印「空密码模式已启用」并继续构建。
 
 ---
 
@@ -145,15 +149,15 @@ pnpm tauri build
 
 `tauri build` **不接受** `.env` 文件里的变量，必须是真实的环境变量。
 
-### 两个平台的 job 必须串行
+### 构建并行、发布串行
 
-`tauri-action` 生成 `latest.json` 的逻辑是「读取 Release 上已有的文件 → 合并 `platforms` → 回写」。两个 job 并行时会读到彼此还没写完的状态，可能丢失一个平台的条目。所以 `release.yml` 里 macOS job 声明了 `needs: release-windows`。
+`build-windows` 与 `build-macos` 互不依赖，各自把安装包传到 artifact。`latest.json` 只由最后的 `publish` job 写一次，所以两端可以并行，不会互相覆盖平台条目。
 
-如果你以后加 Linux，也要继续串在这条链上。
+如果你以后加 Linux，同样做成独立 build job，再把产物交给 `publish` 合并进 `latest.json`。
 
-### macOS 必须是 Universal 构建
+### macOS CI 目标是 Apple Silicon（`darwin-aarch64`）
 
-`macos-latest` 是 Apple Silicon 机器。只做默认构建的话，`latest.json` 里只有 `darwin-aarch64`，Intel Mac 用户永远收不到更新。CI 里已经用 `--target universal-apple-darwin` 解决，`tauri-action` 会把 Universal 包展开成 `darwin-aarch64` + `darwin-x86_64` 两个条目。
+`macos-latest` 是 Apple Silicon 机器。当前流水线不做 Universal，仅产出 `darwin-aarch64` 安装包与自动更新条目（不提供 Intel `darwin-x86_64` 构建）；若以后要覆盖 Intel Mac，需要单独增加 `darwin-x86_64` 构建。
 
 ### Windows 上的 MSI 不参与自动更新
 

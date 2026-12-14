@@ -1,4 +1,4 @@
-import { openUrl as openUrlPlugin, openPath as openPathPlugin } from '@tauri-apps/plugin-opener';
+import { openUrl as openUrlPlugin } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 
 /** 用系统默认浏览器打开外链。 */
@@ -6,9 +6,9 @@ export async function openExternalUrl(url: string): Promise<void> {
   await openUrlPlugin(url);
 }
 
-/** 用系统默认应用打开本地文件路径。 */
+/** 用系统默认应用打开本地文件路径（经 Rust canonicalize + 危险扩展名二次校验）。 */
 export async function openLocalPath(path: string): Promise<void> {
-  await openPathPlugin(path);
+  await invoke('open_local_file', { path });
 }
 
 /** 用系统默认应用打开文件（绕过 opener plugin 路径 ACL，适合临时导出文件） */

@@ -33,28 +33,73 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+#[derive(Default)]
+struct ScopeState {
+    roots: HashSet<PathBuf>,
+    generation: u64,
+}
+
 /// 允许图片协议读取的目录白名单。
 ///
-/// 前端在打开文档时登记文档所在目录，协议处理器只接受这些目录内的
-/// 规范化路径。这样即使 Markdown 里写了 `../../secret.png`，也无法借
-/// 自定义协议读取任意文件。
+/// 前端在打开/关闭标签时通过 `sync_image_scope` 统一维护白名单；
+/// 图片解析与协议处理器只做成员校验，绝不私自把已关闭目录重新加回白名单。
 #[derive(Default)]
 pub struct ImageScope {
-    roots: Mutex<HashSet<PathBuf>>,
+    state: Mutex<ScopeState>,
 }
 
 impl ImageScope {
-    /// 登记文档目录，返回该目录的规范化绝对路径。
+    /// 登记文档目录，返回该目录的规范化绝对路径（供单测使用）。
+    #[cfg(test)]
     pub fn allow_document(&self, md_file_path: &str) -> Result<PathBuf, String> {
         let dir = Path::new(md_file_path)
             .parent()
             .ok_or_else(|| "文档路径没有父目录".to_string())?;
         let root = fs::canonicalize(dir).map_err(|e| format!("无法解析文档目录: {}", e))?;
-        self.roots
+        self.state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
+            .roots
             .insert(root.clone());
         Ok(root)
+    }
+
+    /// 校验文档所在目录是否仍在当前允许的白名单中（不新增任何目录）。
+    pub fn allowed_document_root(&self, md_file_path: &str) -> Result<PathBuf, String> {
+        let dir = Path::new(md_file_path)
+            .parent()
+            .ok_or_else(|| "文档路径没有父目录".to_string())?;
+        let root = fs::canonicalize(dir).map_err(|e| format!("无法解析文档目录: {}", e))?;
+        let allowed = self
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .roots
+            .iter()
+            .any(|allowed_root| root.starts_with(allowed_root));
+        if !allowed {
+            return Err("文档目录不在允许范围内".to_string());
+        }
+        Ok(root)
+    }
+
+    /// 用当前打开文档的父目录整体替换白名单。
+    pub fn sync_documents(&self, md_file_paths: &[String]) {
+        let next = canonical_parent_dirs(md_file_paths);
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.generation = guard.generation.saturating_add(1);
+        guard.roots = next;
+    }
+
+    /// 带单调代数的白名单替换：乱序迟到的旧请求（`generation <= current`）直接丢弃。
+    pub fn sync_documents_with_generation(&self, md_file_paths: &[String], generation: u64) {
+        let next = canonical_parent_dirs(md_file_paths);
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if generation <= guard.generation {
+            return;
+        }
+        guard.generation = generation;
+        guard.roots = next;
     }
 
     /// 解析并校验图片路径：必须在已登记目录内，且不能借符号链接逃逸。
@@ -84,6 +129,19 @@ impl ImageScope {
         }
         Ok(canonical)
     }
+}
+
+fn canonical_parent_dirs(md_file_paths: &[String]) -> HashSet<PathBuf> {
+    let mut next = HashSet::new();
+    for path in md_file_paths {
+        let Some(dir) = Path::new(path).parent() else {
+            continue;
+        };
+        if let Ok(root) = fs::canonicalize(dir) {
+            next.insert(root);
+        }
+    }
+    next
 }
 
 /// 相对路径里的 `..` 只允许在文档目录内回落；最终仍由 canonicalize +
@@ -170,7 +228,7 @@ pub async fn read_images_as_data_urls(
     md_file_path: String,
     srcs: Vec<String>,
 ) -> Result<Vec<(String, String)>, String> {
-    let root = scope.allow_document(&md_file_path)?;
+    let root = scope.allowed_document_root(&md_file_path)?;
     Ok(srcs
         .into_iter()
         .filter_map(|src| image_data_url(&scope, &root, &src))
@@ -190,7 +248,21 @@ fn image_data_url(scope: &ImageScope, root: &Path, src: &str) -> Option<(String,
     ))
 }
 
-/// 批量解析 Markdown 图片：一次 IPC 只规范化一次文档目录。
+/// 前端在标签集合变化时同步图片白名单（与 `watch_files` 一起调用）。
+#[tauri::command]
+pub async fn sync_image_scope(
+    scope: tauri::State<'_, ImageScope>,
+    paths: Vec<String>,
+    generation: Option<u64>,
+) -> Result<(), String> {
+    match generation {
+        Some(gen) => scope.sync_documents_with_generation(&paths, gen),
+        None => scope.sync_documents(&paths),
+    }
+    Ok(())
+}
+
+/// 批量解析 Markdown 图片：一次 IPC 只规范化一次文档目录（且要求该目录已在白名单中）。
 /// 无法解析的图片返回 `url: None`，由前端统一显示占位图。
 #[tauri::command]
 pub async fn resolve_image_urls(
@@ -198,7 +270,7 @@ pub async fn resolve_image_urls(
     md_file_path: String,
     srcs: Vec<String>,
 ) -> Result<Vec<ResolvedImage>, String> {
-    let root = scope.allow_document(&md_file_path)?;
+    let root = scope.allowed_document_root(&md_file_path)?;
     Ok(srcs
         .into_iter()
         .map(|src| {
@@ -221,7 +293,10 @@ fn is_external_image(src: &str) -> bool {
     ["http://", "https://", "data:"]
         .iter()
         // `get` 在非字符边界返回 None，避免中文路径开头的切片 panic。
-        .any(|prefix| src.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix)))
+        .any(|prefix| {
+            src.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        })
 }
 
 /// 自定义协议处理器：只读取白名单目录内的文件，并返回正确的 MIME。
@@ -252,9 +327,10 @@ pub fn handle_image_protocol(scope: &ImageScope, request: &Request<Vec<u8>>) -> 
         Err(_) => return error_response(StatusCode::NOT_FOUND),
     };
     let allowed = scope
-        .roots
+        .state
         .lock()
         .unwrap_or_else(|p| p.into_inner())
+        .roots
         .iter()
         .any(|root| canonical.starts_with(root));
     if !allowed {
@@ -510,5 +586,64 @@ mod tests {
         assert!(is_external_image("DATA:image/png;base64,AAAA"));
         assert!(!is_external_image("图片.png"));
         assert!(!is_external_image("相对/路径.png"));
+    }
+
+    fn protocol_status(scope: &ImageScope, img: &Path) -> StatusCode {
+        let request = Request::builder()
+            .uri(image_url(img))
+            .body(Vec::new())
+            .unwrap();
+        handle_image_protocol(scope, &request).status()
+    }
+
+    #[test]
+    fn sync_documents_revokes_closed_directory_and_clears_when_empty() {
+        let (md_a, img_a) = temp_fixture();
+        let (md_b, img_b) = temp_fixture();
+        let scope = ImageScope::default();
+        scope.sync_documents(&[
+            md_a.to_str().unwrap().to_string(),
+            md_b.to_str().unwrap().to_string(),
+        ]);
+        assert_eq!(protocol_status(&scope, &img_a), StatusCode::OK);
+        assert_eq!(protocol_status(&scope, &img_b), StatusCode::OK);
+
+        scope.sync_documents(&[md_b.to_str().unwrap().to_string()]);
+        assert_eq!(protocol_status(&scope, &img_a), StatusCode::FORBIDDEN);
+        assert_eq!(protocol_status(&scope, &img_b), StatusCode::OK);
+
+        scope.sync_documents(&[]);
+        assert_eq!(protocol_status(&scope, &img_b), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn sync_documents_keeps_shared_directory_while_another_tab_is_open() {
+        let (md_a, img) = temp_fixture();
+        let md_b = md_a.parent().unwrap().join("other.md");
+        fs::write(&md_b, "# other").unwrap();
+        let scope = ImageScope::default();
+        scope.sync_documents(&[
+            md_a.to_str().unwrap().to_string(),
+            md_b.to_str().unwrap().to_string(),
+        ]);
+        assert_eq!(protocol_status(&scope, &img), StatusCode::OK);
+
+        scope.sync_documents(&[md_b.to_str().unwrap().to_string()]);
+        assert_eq!(protocol_status(&scope, &img), StatusCode::OK);
+    }
+
+    #[test]
+    fn sync_documents_ignores_stale_generation_and_blocks_closed_root_lookup() {
+        let (md_a, img_a) = temp_fixture();
+        let (md_b, img_b) = temp_fixture();
+        let scope = ImageScope::default();
+        scope.sync_documents_with_generation(&[md_b.to_str().unwrap().to_string()], 2);
+        // 乱序迟到的旧代数（1 < 2）不得覆盖新白名单
+        scope.sync_documents_with_generation(&[md_a.to_str().unwrap().to_string()], 1);
+        assert_eq!(protocol_status(&scope, &img_b), StatusCode::OK);
+        assert_eq!(protocol_status(&scope, &img_a), StatusCode::FORBIDDEN);
+        // 延迟到达的预览/导出查询不得重新把已关闭目录插回白名单
+        assert!(scope.allowed_document_root(md_a.to_str().unwrap()).is_err());
+        assert_eq!(protocol_status(&scope, &img_a), StatusCode::FORBIDDEN);
     }
 }

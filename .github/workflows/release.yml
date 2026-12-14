@@ -49,8 +49,11 @@ jobs:
           PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           [ -n "$KEY" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY 为空"; exit 1; }
-          [ -n "$PASS" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY_PASSWORD 为空"; exit 1; }
-          echo "签名密钥长度 ${#KEY}，密码已设置"
+          if [ -z "$PASS" ]; then
+            echo "签名密钥长度 ${#KEY}，空密码模式已启用"
+          else
+            echo "签名密钥长度 ${#KEY}，密码已设置"
+          fi
 
       - name: Build NSIS bundle
         env:
@@ -105,8 +108,11 @@ jobs:
           PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           [ -n "$KEY" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY 为空"; exit 1; }
-          [ -n "$PASS" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY_PASSWORD 为空"; exit 1; }
-          echo "签名密钥长度 ${#KEY}，密码已设置"
+          if [ -z "$PASS" ]; then
+            echo "签名密钥长度 ${#KEY}，空密码模式已启用"
+          else
+            echo "签名密钥长度 ${#KEY}，密码已设置"
+          fi
 
       # 只出 Apple Silicon：latest.json 里只会写 darwin-aarch64，
       # Intel Mac 用户收不到自动更新，需手动下载。
@@ -213,9 +219,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -e
-          # 先删掉可能残留的同名草稿，避免 id 冲突
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false || true
+          # 仅清理残留的同名草稿；若该 tag 已正式发布则立即报错中止，防止下线线上版本
+          if existing_draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [ "$existing_draft" != "true" ]; then
+              echo "::error::Release $TAG 已正式发布（非草稿），拒绝删除或覆盖"
+              exit 1
+            fi
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false
           fi
 
           # 把待上传文件收集成数组，避免文件名含空格时被拆开
@@ -223,28 +233,22 @@ jobs:
           echo "uploading ${#ASSETS[@]} files:"
           printf '  %s\n' "${ASSETS[@]}"
 
-          cat > notes.md <<'NOTES'
-          ## md++ Release
+          # 先调用 GitHub API 生成变更日志，再把通用下载说明拼到尾部，保证顺序稳定且不混用 --generate-notes 与 --notes-file
+          generated_notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq '.body' 2>/dev/null || true)
+          if [ -n "$generated_notes" ]; then
+            printf '%s\n\n---\n\n' "$generated_notes" > final-notes.md
+          else
+            : > final-notes.md
+          fi
 
-          轻量便捷的 Markdown 阅读器。
+          cat >> final-notes.md <<'NOTES'
+          ## 下载
 
-          ### 本次更新
-
-          - **YAML Frontmatter**：文档开头的元数据渲染为 Properties 属性表（键值分行、类型图标），
-            支持数组、嵌套映射与块字符串；普通水平分割线不受影响
-          - **TOC 修复**：侧边栏目录不再显示 `**星号**`、`[链接](url)` 等原始标记
-          - **跨文件锚点**：`[x](other.md#section)` 打开后滚动到目标标题
-          - **图片尺寸**：`![](a.png =300x200)`（Typora / Obsidian 写法）
-          - **Obsidian Callout**：`> [!note] 自定义标题`、`> [!warning]-` 折叠
-          - **定义列表**：`Term` + `: Definition`
-          - 修复任务列表复选框样式、`::: code-group` 交互、
-            无前导竖线表格中行内代码被拆列
-
-          ### Windows 下载
+          ### Windows
 
           - **`.exe`（NSIS 安装包）** — 标准安装包，支持应用内自动更新
 
-          ### macOS 下载
+          ### macOS
 
           - **DMG** — 标准 macOS 磁盘映像（Apple Silicon）
 
@@ -259,7 +263,8 @@ jobs:
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "md++ $TAG" \
-            --notes-file notes.md \
+            --draft \
+            --notes-file final-notes.md \
             "${ASSETS[@]}"
 
           echo "--- release assets ---"

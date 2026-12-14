@@ -132,6 +132,14 @@ function buildMarkdownIt(html: boolean): MarkdownIt {
     .use(container, 'tabs', { render: tabsContainerOpen })
     .use(container, 'code-group', { render: codeGroupRender });
 
+  // 放行 `file://` 本地文件链接（点击后由 Content.tsx 经 classifyLink + 危险扩展名拦截/确认处理），
+  // 其它协议继续沿用 markdown-it 默认安全白名单（拦截 javascript:/vbscript:/data:）。
+  const defaultValidateLink = md.validateLink.bind(md);
+  md.validateLink = (url: string) => {
+    if (/^file:\/\//i.test(url.trim())) return true;
+    return defaultValidateLink(url);
+  };
+
   // ── 自定义规则 ──
   tagLinks(md);
   setupGitHubAlerts(md);

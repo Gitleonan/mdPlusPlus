@@ -5,11 +5,22 @@ interface DiscardConfirmRequest {
   title: string;
   message: string;
   confirmText: string;
+  /** 破坏性操作用红色主按钮；打开本地文件等非破坏性确认为 false */
+  danger: boolean;
+}
+
+interface DiscardConfirmAskOptions {
+  danger?: boolean;
 }
 
 interface DiscardConfirmState {
   request: DiscardConfirmRequest | null;
-  ask: (title: string, message: string, confirmText?: string) => Promise<boolean>;
+  ask: (
+    title: string,
+    message: string,
+    confirmText?: string,
+    options?: DiscardConfirmAskOptions,
+  ) => Promise<boolean>;
   resolve: (confirmed: boolean) => void;
 }
 
@@ -23,12 +34,20 @@ let pendingResolve: ((confirmed: boolean) => void) | null = null;
 export const useDiscardConfirmStore = create<DiscardConfirmState>((set) => ({
   request: null,
 
-  ask(title, message, confirmText = '放弃修改') {
+  ask(title, message, confirmText = '放弃修改', options) {
     // 确认框是模态的;正常不会有并发请求。若有,前一个按取消处理,避免悬挂 Promise。
     pendingResolve?.(false);
     return new Promise<boolean>((resolvePromise) => {
       pendingResolve = resolvePromise;
-      set({ request: { id: ++seq, title, message, confirmText } });
+      set({
+        request: {
+          id: ++seq,
+          title,
+          message,
+          confirmText,
+          danger: options?.danger ?? true,
+        },
+      });
     });
   },
 
