@@ -13,7 +13,6 @@ export interface Tab {
   /** 后台高亮全部完成后置为 true；false 时仍有代码块使用普通 <pre> */
   highlightComplete: boolean;
   toc: TocItem[];
-  tocExpanded: Record<string, boolean>;
   isLoading: boolean;
   /** 会话恢复的占位标签：尚未读取文件，首次激活时才构建 */
   isLazy?: boolean;
@@ -44,4 +43,6 @@ export interface Revision {
   oldSource: string;      // 变更前的完整源码
   newSource: string;      // 变更后的完整源码
   hunks: RevisionHunk[];  // 行级 diff 结果
+  /** 与 DOM 中 `#rev-seg-N` 数量对齐的变更组数；缺省时由 countRevisionChanges 现算 */
+  changeCount?: number;
 }

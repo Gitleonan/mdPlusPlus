@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import App from './App';
 import { useTabsStore } from './stores/tabsStore';
+import { useEditStore } from './stores/editStore';
+import { useRevisionStore } from './stores/revisionStore';
+import { useToastStore } from './stores/toastStore';
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn().mockResolvedValue(vi.fn()),
@@ -21,7 +24,16 @@ vi.mock('./components/Sidebar/Sidebar', () => ({
 }));
 
 vi.mock('./components/Content/Content', () => ({
-  Content: () => <main data-testid="content" />,
+  Content: ({ contentRef }: { contentRef?: { current: HTMLDivElement | null } }) => {
+    if (contentRef && contentRef.current == null) {
+      const el = document.createElement('div');
+      el.setAttribute('data-copy-fixture', '1');
+      el.innerHTML = '<p>Hello</p><button class="code-block-copy">复制</button>';
+      document.body.appendChild(el);
+      contentRef.current = el;
+    }
+    return <main data-testid="content" />;
+  },
 }));
 
 vi.mock('./components/Editor/Editor', () => ({
@@ -64,15 +76,47 @@ vi.mock('./features/fileWatch/useFileWatcher', () => ({
   useFileWatcher: vi.fn(),
 }));
 
+let shortcutOptions: {
+  onExportPdf?: () => void;
+  onCopyRendered?: () => void | Promise<void>;
+} = {};
+
 vi.mock('./hooks/useGlobalShortcuts', () => ({
-  useGlobalShortcuts: vi.fn(),
+  useGlobalShortcuts: (opts: typeof shortcutOptions) => {
+    shortcutOptions = opts;
+  },
 }));
+
+function readyTab() {
+  return {
+    id: 'tab-1',
+    filePath: 'C:\\a.md',
+    fileName: 'a.md',
+    source: '# A',
+    html: '<p>A</p>',
+    highlightComplete: true,
+    toc: [] as [],
+    isLoading: false,
+  };
+}
 
 describe('App', () => {
   const invokeMock = vi.mocked(invoke);
 
   beforeEach(() => {
     localStorage.clear();
+    document.querySelectorAll('[data-copy-fixture]').forEach((node) => node.remove());
+    shortcutOptions = {};
+    useToastStore.setState({ toasts: [] });
+    useEditStore.setState({ isEditing: false, isDirty: false, lastSaveAt: 0, recentSaves: {} });
+    useRevisionStore.setState({
+      isRevisionMode: false,
+      targetTabId: null,
+      revisions: [],
+      currentRevisionId: null,
+      currentSegmentIndex: 0,
+      snapshotSource: '',
+    });
     useTabsStore.setState({ tabs: [], activeTabId: null });
     invokeMock.mockResolvedValue([]);
   });
@@ -104,5 +148,57 @@ describe('App', () => {
     });
     const s = useTabsStore.getState();
     expect(s.activeTabId).toBe(s.tabs[0].id);
+  });
+
+  it('toasts a distinct message when exporting from edit vs revision preview', async () => {
+    useTabsStore.setState({ tabs: [readyTab()], activeTabId: 'tab-1' });
+    render(<App />);
+    useEditStore.setState({ isEditing: true });
+
+    shortcutOptions.onExportPdf?.();
+    expect(useToastStore.getState().toasts[0]?.message).toContain('退出编辑');
+
+    useToastStore.setState({ toasts: [] });
+    useEditStore.setState({ isEditing: false });
+    useRevisionStore.setState({
+      isRevisionMode: true,
+      targetTabId: 'tab-1',
+      currentRevisionId: 'rev-1',
+      revisions: [{
+        id: 'rev-1',
+        timestamp: 1,
+        oldSource: 'a',
+        newSource: 'b',
+        hunks: [],
+      }],
+    });
+    shortcutOptions.onExportPdf?.();
+    expect(useToastStore.getState().toasts[0]?.message).toContain('停止监听变更');
+  });
+
+  it('copies sanitized preview html and falls back to plain text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    useTabsStore.setState({ tabs: [readyTab()], activeTabId: 'tab-1' });
+    render(<App />);
+
+    await shortcutOptions.onCopyRendered?.();
+    expect(writeText).toHaveBeenCalled();
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied).toContain('Hello');
+    expect(copied).not.toContain('复制');
+    expect(useToastStore.getState().toasts[0]?.message).toContain('已复制');
+  });
+
+  it('asks the user to leave edit mode before copying rendered content', async () => {
+    useTabsStore.setState({ tabs: [readyTab()], activeTabId: 'tab-1' });
+    render(<App />);
+    useEditStore.setState({ isEditing: true });
+
+    await shortcutOptions.onCopyRendered?.();
+    expect(useToastStore.getState().toasts[0]?.message).toContain('退出编辑');
   });
 });

@@ -2,10 +2,21 @@ import { render, screen, act, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useRevisionStore } from '../../stores/revisionStore';
-import { countMarkdownWords, getActiveHeadingId, Content } from './Content';
+import {
+  countMarkdownWords,
+  getActiveHeadingId,
+  Content,
+  peekPendingAnchorForTests,
+  resetPendingAnchorsForTests,
+} from './Content';
 
 vi.mock('../../ipc/files', () => ({
   resolveImages: vi.fn().mockResolvedValue(undefined),
+  watchFiles: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('../../features/markdown/highlight', () => ({
+  highlightCodeBlocks: vi.fn(async (html: string) => html),
 }));
 
 vi.mock('../../features/markdown/mermaid', () => ({
@@ -14,13 +25,15 @@ vi.mock('../../features/markdown/mermaid', () => ({
 
 vi.mock('../../ipc/opener', () => ({
   openExternalUrl: vi.fn(),
-  openLocalPath: vi.fn(),
+  openLocalPath: vi.fn().mockResolvedValue(undefined),
 }));
 
 beforeEach(() => {
+  resetPendingAnchorsForTests();
   useTabsStore.setState({ tabs: [], activeTabId: null });
   useRevisionStore.setState({
     isRevisionMode: false,
+    targetTabId: null,
     revisions: [],
     currentRevisionId: null,
     currentSegmentIndex: 0,
@@ -69,6 +82,7 @@ describe('Content', () => {
     const source = '# Title\n\nfirst\n\nsecond';
     useRevisionStore.setState({
       isRevisionMode: true,
+      targetTabId: 'tab-1',
       snapshotSource: '# Title\n\nfirst',
       revisions: [{
         id: 'rev-1',
@@ -96,7 +110,6 @@ describe('Content', () => {
         html: '<p>rendered</p>',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: false,
       }],
     });
@@ -147,7 +160,6 @@ describe('Content', () => {
         html: '<h1>Title</h1>',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: true,
       }],
     });
@@ -178,7 +190,6 @@ describe('Content', () => {
         html: '<p><a href="./next.md">Next</a></p>',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: false,
       }],
     });
@@ -206,7 +217,6 @@ describe('Content', () => {
         html: '<h1>Title</h1><p>Body</p>',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: false,
       }],
     });
@@ -243,7 +253,6 @@ describe('Content', () => {
         html: '<div class="code-block-wrapper"><pre class="shiki"><code><span class="line">a</span>\n\n<span class="line">b</span>\n\n<span class="line">c</span></code></pre></div>',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: false,
       }],
     });
@@ -255,4 +264,91 @@ describe('Content', () => {
     });
   });
 
+  it('does not render revision preview for a non-target tab', () => {
+    useRevisionStore.setState({
+      isRevisionMode: true,
+      targetTabId: 'tab-other',
+      snapshotSource: '# A',
+      revisions: [{
+        id: 'rev-1',
+        timestamp: 1,
+        oldSource: '# A',
+        newSource: '# B',
+        hunks: [{ type: 'removed', content: '# A' }, { type: 'added', content: '# B' }],
+      }],
+      currentRevisionId: 'rev-1',
+      currentSegmentIndex: 0,
+    });
+    useTabsStore.setState({
+      activeTabId: 'tab-1',
+      tabs: [{
+        id: 'tab-1',
+        filePath: 'C:\\docs\\current.md',
+        fileName: 'current.md',
+        source: '# Title',
+        html: '<h1>Title</h1>',
+        highlightComplete: true,
+        toc: [],
+        isLoading: false,
+      }],
+    });
+
+    const { container } = render(<Content />);
+    expect(container.querySelector('.rev-preview')).toBeNull();
+    expect(container.querySelector('.md-content')).toHaveTextContent('Title');
+  });
+
+  it('scrolls same-file markdown anchors without leaking pending entries', async () => {
+    const openTab = vi.fn().mockResolvedValue(undefined);
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    useTabsStore.setState({
+      openTab,
+      activeTabId: 'tab-1',
+      tabs: [{
+        id: 'tab-1',
+        filePath: 'C:\\docs\\current.md',
+        fileName: 'current.md',
+        source: '[Jump](current.md#section)',
+        html: '<p><a href="current.md#section">Jump</a></p><h2>Section</h2>',
+        highlightComplete: true,
+        toc: [{ id: 'section', level: 2, text: 'Section' }],
+        isLoading: false,
+      }],
+    });
+
+    render(<Content />);
+    fireEvent.click(screen.getByText('Jump'));
+
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    expect(openTab).not.toHaveBeenCalled();
+    expect(peekPendingAnchorForTests('C:\\docs\\current.md')).toBeUndefined();
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it('deletes the pending anchor when openTab rejects', async () => {
+    const openTab = vi.fn().mockRejectedValue(new Error('missing'));
+    useTabsStore.setState({
+      openTab,
+      activeTabId: 'tab-1',
+      tabs: [{
+        id: 'tab-1',
+        filePath: 'C:\\docs\\current.md',
+        fileName: 'current.md',
+        source: '[Next](./next.md#sec)',
+        html: '<p><a href="./next.md#sec">Next</a></p>',
+        highlightComplete: true,
+        toc: [],
+        isLoading: false,
+      }],
+    });
+
+    render(<Content />);
+    fireEvent.click(screen.getByText('Next'));
+
+    await waitFor(() => expect(openTab).toHaveBeenCalled());
+    expect(peekPendingAnchorForTests('C:\\docs\\next.md')).toBeUndefined();
+  });
+
 });
+

@@ -32,6 +32,13 @@ import { useToastStore } from './stores/toastStore';
 import { ToastHost } from './components/Toast/Toast';
 import { DiscardConfirmDialog } from './components/ui/DiscardConfirmDialog';
 import { exportDocument, type ExportFormat } from './features/export/export';
+import { isMac } from './utils/platform';
+
+const COPY_CHROME_SELECTOR = '.code-block-copy, .code-block-lang, .line-numbers';
+
+function shortcutMod(): string {
+  return isMac() ? '⌘' : 'Ctrl';
+}
 
 export default function App() {
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
@@ -60,27 +67,115 @@ export default function App() {
   const loadThemes = useCustomThemeStore((s) => s.loadThemes);
 
   const requestExport = useCallback(() => {
+    const mod = shortcutMod();
+    if (useEditStore.getState().isEditing) {
+      useToastStore.getState().push(
+        `导出需在预览模式下使用，请先退出编辑 (${mod}+E)`,
+        'info',
+      );
+      return;
+    }
+    const rev = useRevisionStore.getState();
+    const tabs = useTabsStore.getState();
+    const showingRevision = Boolean(
+      rev.isRevisionMode
+      && rev.targetTabId === tabs.activeTabId
+      && rev.currentRevisionId,
+    );
+    if (showingRevision) {
+      useToastStore.getState().push(
+        `修订预览模式下不支持导出，请先停止监听变更 (${isMac() ? '⌘⇧R' : 'Ctrl+Shift+R'})`,
+        'info',
+      );
+      return;
+    }
     if (!contentRef.current) {
-      // 编辑模式下 contentRef 未挂载:给出反馈而不是静默无响应
-      useToastStore.getState().push('导出需在预览模式下使用,请先退出编辑 (Ctrl+E)', 'info');
+      useToastStore.getState().push(
+        `导出需在预览模式下使用，请先退出编辑 (${mod}+E)`,
+        'info',
+      );
       return;
     }
     setExportModalOpen(true);
   }, []);
 
+  const onCopyRendered = useCallback(async () => {
+    const mod = shortcutMod();
+    if (useEditStore.getState().isEditing) {
+      useToastStore.getState().push(
+        `复制渲染内容需在预览模式下使用，请先退出编辑 (${mod}+E)`,
+        'info',
+      );
+      return;
+    }
+    const el = contentRef.current;
+    if (!el) {
+      useToastStore.getState().push('没有可复制的预览内容', 'info');
+      return;
+    }
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll(COPY_CHROME_SELECTOR).forEach((node) => node.remove());
+    const html = clone.innerHTML;
+    const text = clone.innerText || clone.textContent || '';
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([html], { type: 'text/html' }),
+            'text/plain': new Blob([text], { type: 'text/plain' }),
+          }),
+        ]);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('clipboard unavailable');
+      }
+      useToastStore.getState().push('已复制渲染内容', 'success');
+    } catch {
+      try {
+        await navigator.clipboard.writeText(text);
+        useToastStore.getState().push('已复制渲染内容', 'success');
+      } catch {
+        useToastStore.getState().push('复制失败', 'error');
+      }
+    }
+  }, []);
+
   const performExport = useCallback(async (format: ExportFormat) => {
-    if (!contentRef.current || !activeTab) return;
+    const mod = shortcutMod();
+    if (useEditStore.getState().isEditing) {
+      setExportModalOpen(false);
+      useToastStore.getState().push(`导出需在预览模式下使用，请先退出编辑 (${mod}+E)`, 'info');
+      return;
+    }
+    const tabs = useTabsStore.getState();
+    const currentTab = tabs.tabs.find((t) => t.id === tabs.activeTabId);
+    const rev = useRevisionStore.getState();
+    const showingRevision = Boolean(
+      rev.isRevisionMode
+      && rev.targetTabId === tabs.activeTabId
+      && rev.currentRevisionId,
+    );
+    if (showingRevision) {
+      setExportModalOpen(false);
+      useToastStore.getState().push(
+        `修订预览模式下不支持导出，请先停止监听变更 (${isMac() ? '⌘⇧R' : 'Ctrl+Shift+R'})`,
+        'info',
+      );
+      return;
+    }
+    if (!contentRef.current || !currentTab || currentTab.isLoading || currentTab.loadError) return;
     await exportDocument({
       element: contentRef.current,
-      source: activeTab.source,
-      filePath: activeTab.filePath,
-      fileName: activeTab.fileName,
+      source: currentTab.source,
+      filePath: currentTab.filePath,
+      fileName: currentTab.fileName,
       theme: resolvedTheme,
       format,
     });
-  }, [activeTab, resolvedTheme]);
+  }, [resolvedTheme]);
 
-  useGlobalShortcuts({ onExportPdf: requestExport });
+  useGlobalShortcuts({ onExportPdf: requestExport, onCopyRendered });
 
   // 恢复刷新前打开的标签 + 自定义主题
   useEffect(() => {
@@ -113,11 +208,10 @@ export default function App() {
     }
   }, [activeTab?.id, record]);
 
-  // 切换 tab 时退出编辑模式和修订模式。
+  // 切换 tab 时退出编辑模式。修订按 targetTabId 作用域保留，切走只隐藏预览。
   // setActive 已在切换前确认脏内容；这里 reset(true) 只做状态收尾。
   useEffect(() => {
     void useEditStore.getState().reset(true);
-    useRevisionStore.getState().disableRevisionMode();
   }, [activeTab?.id]);
 
   // Zen 模式下 ESC 退出

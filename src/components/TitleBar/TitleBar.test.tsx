@@ -1,6 +1,8 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { useTabsStore } from '../../stores/tabsStore';
+import { useEditStore } from '../../stores/editStore';
+import { useRevisionStore } from '../../stores/revisionStore';
 import { TitleBar } from './TitleBar';
 import { openContainingFolder } from '../../ipc/opener';
 
@@ -15,6 +17,15 @@ vi.mock('../../ipc/opener', () => ({
 
 beforeEach(() => {
   vi.mocked(openContainingFolder).mockClear();
+  useEditStore.setState({ isEditing: false, isDirty: false, lastSaveAt: 0, recentSaves: {} });
+  useRevisionStore.setState({
+    isRevisionMode: false,
+    targetTabId: null,
+    revisions: [],
+    currentRevisionId: null,
+    currentSegmentIndex: 0,
+    snapshotSource: '',
+  });
   useTabsStore.setState({
     tabs: [{
       id: 'tab-1',
@@ -24,7 +35,6 @@ beforeEach(() => {
       html: '<h1>Note</h1>',
       highlightComplete: true,
       toc: [],
-      tocExpanded: {},
       isLoading: false,
     }],
     activeTabId: 'tab-1',
@@ -47,5 +57,65 @@ describe('TitleBar tab context menu', () => {
     await waitFor(() => {
       expect(openContainingFolder).toHaveBeenCalledWith('C:\\docs\\note.md');
     });
+  });
+
+  it('disables monitoring while the active tab is loading, failed, or lazy', () => {
+    useTabsStore.setState((s) => ({
+      tabs: s.tabs.map((t) => ({ ...t, isLoading: true })),
+    }));
+    const { rerender } = render(
+      <TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />,
+    );
+    expect(screen.getByRole('button', { name: '开始监听变更' })).toBeDisabled();
+
+    useTabsStore.setState((s) => ({
+      tabs: s.tabs.map((t) => ({ ...t, isLoading: false, loadError: 'fail' })),
+    }));
+    rerender(<TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '开始监听变更' })).toBeDisabled();
+
+    useTabsStore.setState((s) => ({
+      tabs: s.tabs.map((t) => ({ ...t, loadError: undefined, isLazy: true })),
+    }));
+    rerender(<TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '开始监听变更' })).toBeDisabled();
+  });
+
+  it('toggles revision mode from the monitoring button', async () => {
+    render(<TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '开始监听变更' }));
+    await waitFor(() => {
+      expect(useRevisionStore.getState().isRevisionMode).toBe(true);
+      expect(useRevisionStore.getState().targetTabId).toBe('tab-1');
+    });
+  });
+
+  it('disables export in edit mode and active revision preview', () => {
+    const { rerender } = render(
+      <TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />,
+    );
+    useEditStore.setState({ isEditing: true });
+    rerender(<TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /导出/ })).toBeDisabled();
+
+    useEditStore.setState({ isEditing: false });
+    useRevisionStore.setState({
+      isRevisionMode: true,
+      targetTabId: 'tab-1',
+      currentRevisionId: 'rev-1',
+      revisions: [{
+        id: 'rev-1',
+        timestamp: 1,
+        oldSource: 'a',
+        newSource: 'b',
+        hunks: [],
+      }],
+    });
+    rerender(<TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /导出/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /导出/ })).toHaveAttribute(
+      'title',
+      expect.stringContaining('停止监听变更'),
+    );
   });
 });

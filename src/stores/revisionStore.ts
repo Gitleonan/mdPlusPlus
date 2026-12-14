@@ -1,10 +1,15 @@
 import { create } from 'zustand';
 import type { Revision, RevisionHunk } from '../types';
-import { segmentHunks, groupChangeSegments } from '../utils/diff';
+import { countRevisionChanges, getRevisionPreview } from '../features/markdown/revision-render';
+import { useTabsStore } from './tabsStore';
+import { useEditStore } from './editStore';
+import { useToastStore } from './toastStore';
 
 interface RevisionState {
   // --- State ---
   isRevisionMode: boolean;
+  /** 修订监听绑定的标签；其它标签仍走普通刷新，不写入本 store */
+  targetTabId: string | null;
   revisions: Revision[];
   currentRevisionId: string | null;
   /** 当前 revision 内的变更点索引（segment 粒度，从 0 开始） */
@@ -12,8 +17,10 @@ interface RevisionState {
   snapshotSource: string;
 
   // --- Actions ---
-  enableRevisionMode: (source: string) => void;
+  enableRevisionMode: (source: string, tabId?: string) => void;
   disableRevisionMode: () => void;
+  /** 统一入口：TitleBar / 快捷键都走这里，负责就绪检查与编辑互斥 */
+  toggleRevisionMode: () => Promise<void>;
   addRevision: (oldSource: string, newSource: string, hunks: RevisionHunk[]) => void;
   /** 下一个变更点：当前 revision 内推进，到末尾则跳到下一条 revision 的首块 */
   navigateNext: () => void;
@@ -46,21 +53,23 @@ function trimRevisions(revisions: Revision[]): Revision[] {
   return start === 0 ? revisions : revisions.slice(start);
 }
 
-/** 统一计算某条 revision 的变更点总数 */
-export function countChangeSegments(hunks: RevisionHunk[]): number {
-  return groupChangeSegments(segmentHunks(hunks)).length;
+function segmentCount(revision: Revision): number {
+  return countRevisionChanges(revision);
 }
 
 export const useRevisionStore = create<RevisionState>((set, get) => ({
   isRevisionMode: false,
+  targetTabId: null,
   revisions: [],
   currentRevisionId: null,
   currentSegmentIndex: 0,
   snapshotSource: '',
 
-  enableRevisionMode: (source) => set({
+  enableRevisionMode: (source, tabId) => set({
     isRevisionMode: true,
     snapshotSource: source,
+    // 只在函数内 getState，避免与 tabsStore/editStore 的循环初始化抢到半成品 store。
+    targetTabId: tabId ?? useTabsStore.getState().activeTabId,
     revisions: [],
     currentRevisionId: null,
     currentSegmentIndex: 0,
@@ -68,11 +77,44 @@ export const useRevisionStore = create<RevisionState>((set, get) => ({
 
   disableRevisionMode: () => set({
     isRevisionMode: false,
+    targetTabId: null,
     revisions: [],
     currentRevisionId: null,
     currentSegmentIndex: 0,
     snapshotSource: '',
   }),
+
+  async toggleRevisionMode() {
+    if (get().isRevisionMode) {
+      get().disableRevisionMode();
+      return;
+    }
+
+    const tabsState = useTabsStore.getState();
+    const activeTab = tabsState.tabs.find((t) => t.id === tabsState.activeTabId);
+    if (!activeTab) return;
+    if (activeTab.isLoading || activeTab.loadError || activeTab.isLazy) {
+      if (activeTab.loadError) {
+        useToastStore.getState().push('文件读取失败，无法监听变更', 'error');
+      } else {
+        useToastStore.getState().push('文件仍在加载，请稍候', 'info');
+      }
+      return;
+    }
+
+    // 编辑与修订互斥：脏草稿走 discard 确认，用户取消则保持编辑。
+    if (useEditStore.getState().isEditing) {
+      await useEditStore.getState().reset(false);
+      if (useEditStore.getState().isEditing) return;
+    }
+
+    const fresh = useTabsStore.getState();
+    const stillActive = fresh.tabs.find((t) => t.id === fresh.activeTabId);
+    if (!stillActive || stillActive.isLoading || stillActive.loadError || stillActive.isLazy) {
+      return;
+    }
+    get().enableRevisionMode(stillActive.source, stillActive.id);
+  },
 
   addRevision: (oldSource, newSource, hunks) => {
     const id = `rev-${++revSeq}`;
@@ -83,7 +125,9 @@ export const useRevisionStore = create<RevisionState>((set, get) => ({
       newSource,
       hunks,
     };
-    set(state => {
+    // 预计算并写入 WeakMap 缓存，RevisionPreview 直接复用，不重复解析大文档。
+    revision.changeCount = getRevisionPreview(revision).changeCount;
+    set((state) => {
       const revisions = trimRevisions([...state.revisions, revision]);
       return { revisions, currentRevisionId: id, currentSegmentIndex: 0 };
     });
@@ -91,28 +135,29 @@ export const useRevisionStore = create<RevisionState>((set, get) => ({
 
   navigateNext: () => {
     const { currentRevisionId, revisions, currentSegmentIndex } = get();
-    const idx = revisions.findIndex(r => r.id === currentRevisionId);
+    const idx = revisions.findIndex((r) => r.id === currentRevisionId);
     if (idx < 0) return;
     const cur = revisions[idx];
-    const segCount = countChangeSegments(cur.hunks);
+    const segCount = segmentCount(cur);
     if (currentSegmentIndex < segCount - 1) {
       set({ currentSegmentIndex: currentSegmentIndex + 1 });
     } else if (idx < revisions.length - 1) {
-      // 跳到下一条 revision 的第一个变更点
       set({ currentRevisionId: revisions[idx + 1].id, currentSegmentIndex: 0 });
     }
   },
 
   navigatePrev: () => {
     const { currentRevisionId, revisions, currentSegmentIndex } = get();
-    const idx = revisions.findIndex(r => r.id === currentRevisionId);
+    const idx = revisions.findIndex((r) => r.id === currentRevisionId);
     if (idx < 0) return;
     if (currentSegmentIndex > 0) {
       set({ currentSegmentIndex: currentSegmentIndex - 1 });
     } else if (idx > 0) {
-      // 跳到上一条 revision 的最后一个变更点
       const prev = revisions[idx - 1];
-      set({ currentRevisionId: prev.id, currentSegmentIndex: countChangeSegments(prev.hunks) - 1 });
+      set({
+        currentRevisionId: prev.id,
+        currentSegmentIndex: Math.max(0, segmentCount(prev) - 1),
+      });
     }
   },
 

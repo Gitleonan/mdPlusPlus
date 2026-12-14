@@ -1750,21 +1750,34 @@ a:focus-visible {
   border-radius: 4px;
 }
 
-/* 删除内容块：删除线 + 红色字体 + 浅红背景 */
+/* 删除内容块：压低对比 + 红色描边；代码 / 公式 / 图不拉删除线以免撑破布局 */
 .rev-block.rev-del {
   color: var(--danger-strong);
   background: var(--danger-bg);
   padding: 2px 4px;
   margin: 8px 0;
   border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  opacity: 0.78;
+}
+
+.rev-block.rev-del * {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--danger) 50%, transparent);
 }
 
-/* 让 .rev-del 内的所有文本带删除线 */
-.rev-block.rev-del * {
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--danger) 50%, transparent);
+.rev-block.rev-del pre,
+.rev-block.rev-del code,
+.rev-block.rev-del .code-block-wrapper,
+.rev-block.rev-del .code-block-wrapper *,
+.rev-block.rev-del .mermaid,
+.rev-block.rev-del .mermaid *,
+.rev-block.rev-del svg,
+.rev-block.rev-del .katex,
+.rev-block.rev-del .katex-display,
+.rev-block.rev-del .katex * {
+  text-decoration: none;
+  opacity: 0.92;
 }
 
 /* 修订块内重置 ul/ol 的默认 margin，避免与块 padding 叠加导致样式错位 */

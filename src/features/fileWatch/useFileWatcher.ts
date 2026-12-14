@@ -8,78 +8,79 @@ import { renderMarkdownDocument } from '../markdown/render';
 import { computeLineDiff } from '../../utils/diff';
 import { useToastStore } from '../../stores/toastStore';
 
-/** 监听 Rust 端 file-changed 事件，自动刷新被外部修改的文件 */
+function toastDirtyDraft(fileName: string) {
+  useToastStore.getState().push(
+    `「${fileName}」在磁盘上已变更；当前未保存草稿已保留`,
+    'info',
+  );
+}
+
+/**
+ * 监听 Rust 端 file-changed 事件，自动刷新被外部修改的文件。
+ * 同一路径串行处理，跨 await 后重读 Zustand，避免关标签/脏草稿竞态。
+ */
 export function useFileWatcher() {
   useEffect(() => {
-    const unlisten = listen<string[]>('file-changed', async (e) => {
-      const changedPaths = e.payload;
-      const { tabs, updateSource } = useTabsStore.getState();
+    const queues = new Map<string, Promise<void>>();
 
-      // 编辑模式保存后 2 秒内忽略文件变更事件，避免自我触发刷新
-      const { lastSaveAt } = useEditStore.getState();
-      if (Date.now() - lastSaveAt < 2000) return;
+    const enqueue = (key: string, task: () => Promise<void>) => {
+      const prev = queues.get(key) ?? Promise.resolve();
+      const next = prev.then(task, task);
+      queues.set(key, next);
+      void next.finally(() => {
+        if (queues.get(key) === next) queues.delete(key);
+      });
+    };
 
-      // --- 修订模式：拦截变更，生成增量 diff ---
-      const { isRevisionMode, snapshotSource, revisions, addRevision } =
-        useRevisionStore.getState();
+    const processPath = async (path: string) => {
+      const key = normalizePathKey(path);
+      const tabsBefore = useTabsStore.getState();
+      const tab = tabsBefore.tabs.find((t) => normalizePathKey(t.filePath) === key);
+      if (!tab || tab.isLazy) return;
 
-      if (isRevisionMode) {
-        for (const path of changedPaths) {
-          const key = normalizePathKey(path);
-          const tab = tabs.find((t) => normalizePathKey(t.filePath) === key);
-          if (!tab) continue;
-          try {
-            const newSource = await readFile(tab.filePath);
+      try {
+        const newSource = await readFile(tab.filePath);
 
-            // 计算 diff 的基线：有修订记录时，以最后一个修订的新内容为基线（增量对比）；
-            // 否则以进入修订模式时的快照为基线
-            const lastRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
-            const baseline = lastRev ? lastRev.newSource : snapshotSource;
+        const tabsAfter = useTabsStore.getState();
+        const freshTab = tabsAfter.tabs.find((t) => t.id === tab.id);
+        if (!freshTab || freshTab.isLazy) return;
 
-            if (newSource === baseline) continue;
+        const editAfter = useEditStore.getState();
+        // 先判断自身保存回声，避免刚保存完立刻继续输入时误弹“磁盘已变更”提示。
+        if (editAfter.isSelfSaveEvent(freshTab.filePath, newSource)) return;
+        if (newSource === freshTab.source) return;
 
-            // 计算增量 diff（相对于上一次修订或快照）
+        if (editAfter.isEditing && editAfter.isDirty && tabsAfter.activeTabId === freshTab.id) {
+          editAfter.setPendingDiskUpdate(freshTab.id, newSource);
+          toastDirtyDraft(freshTab.fileName);
+          return;
+        }
+
+        const rev = useRevisionStore.getState();
+        if (rev.isRevisionMode && rev.targetTabId === freshTab.id) {
+          const lastRev = rev.revisions.length > 0 ? rev.revisions[rev.revisions.length - 1] : null;
+          const baseline = lastRev ? lastRev.newSource : rev.snapshotSource;
+          if (newSource !== baseline) {
             const hunks = computeLineDiff(baseline, newSource);
-            addRevision(baseline, newSource, hunks);
-
-            // 同步刷新 tab 的源码、HTML 与 TOC：修订预览由 revisionStore 渲染 diff，
-            // 但侧边栏目录订阅 tab.toc，必须随最新内容更新；退出修订模式后也能直接显示最新内容
-            const rendered = renderMarkdownDocument(newSource);
-            updateSource(tab.id, newSource, rendered);
-          } catch (err) {
-            console.error('revision reload failed', err);
+            rev.addRevision(baseline, newSource, hunks);
           }
         }
-        return;
-      }
 
-      // --- 正常模式：直接刷新 ---
-      for (const path of changedPaths) {
-        const key = normalizePathKey(path);
-        const tab = tabs.find((t) => normalizePathKey(t.filePath) === key);
-        if (!tab) continue;
-        // 编辑中的草稿不能因为外部保存/自动格式化而被悄悄替换。
-        // 保留草稿在编辑器里，提示用户自行保存或刷新，避免被动丢改动。
-        if (
-          useEditStore.getState().isEditing
-          && useEditStore.getState().isDirty
-          && useTabsStore.getState().activeTabId === tab.id
-        ) {
-          useToastStore.getState().push(
-            `「${tab.fileName}」在磁盘上已变更；当前未保存草稿已保留`,
-            'info',
-          );
-          continue;
-        }
-        try {
-          const source = await readFile(tab.filePath);
-          if (source === tab.source) continue;
-          const rendered = renderMarkdownDocument(source);
-          updateSource(tab.id, source, rendered);
-        } catch (err) {
-          console.error('reload failed', err);
-        }
+        const rendered = renderMarkdownDocument(newSource);
+        tabsAfter.updateSource(freshTab.id, newSource, rendered);
+      } catch (err) {
+        console.error('reload failed', err);
       }
+    };
+
+    const unlisten = listen<string[]>('file-changed', async (e) => {
+      await Promise.all(
+        e.payload.map((changedPath) => {
+          const key = normalizePathKey(changedPath);
+          enqueue(key, () => processPath(changedPath));
+          return queues.get(key) ?? Promise.resolve();
+        }),
+      );
     });
     return () => { unlisten.then((u) => u()); };
   }, []);

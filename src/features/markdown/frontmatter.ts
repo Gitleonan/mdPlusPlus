@@ -7,6 +7,11 @@ export interface FrontMatter {
   raw: string;
   /** 去掉 frontmatter 后的正文 */
   body: string;
+  /**
+   * 正文在规范化源码中的 0-based 起始行号。
+   * 等于开头空行 + 开分隔线 + YAML + 闭分隔线所消耗的行数。
+   */
+  bodyStartLine: number;
 }
 
 /**
@@ -41,9 +46,11 @@ export function parseFrontMatter(source: string): FrontMatter | null {
     // 必须有键值对才认定为 frontmatter；纯分割线/纯文本保持原样
     if (!block.some((line) => KEY_VALUE.test(stripComment(line).trim()))) return null;
 
+    const openerLines = (opener[0].match(/\n/g) ?? []).length;
     return {
       raw: block.join('\n').replace(/^\n+/, '').replace(/\n+$/, ''),
       body: lines.slice(i + 1).join('\n'),
+      bodyStartLine: openerLines + i + 1,
     };
   }
 

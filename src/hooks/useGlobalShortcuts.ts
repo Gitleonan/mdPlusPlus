@@ -3,11 +3,13 @@ import { useSearchStore } from '../stores/searchStore';
 import { useThemeStore } from '../stores/themeStore';
 import { useEditStore } from '../stores/editStore';
 import { useZenStore } from '../stores/zenStore';
+import { useTabsStore } from '../stores/tabsStore';
 import { isMac } from '../utils/platform';
 import { openViaDialog } from './useOpenFile';
 
 interface GlobalShortcutsOptions {
   onExportPdf?: () => void;
+  onCopyRendered?: () => void;
 }
 
 export function useGlobalShortcuts(options: GlobalShortcutsOptions = {}) {
@@ -23,6 +25,9 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions = {}) {
       } else if (mod && e.shiftKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         useZenStore.getState().toggle();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        options.onCopyRendered?.();
       } else if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         openViaDialog();
@@ -32,9 +37,13 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions = {}) {
       } else if (mod && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         void useEditStore.getState().toggleEditing();
+      } else if (mod && e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        const { activeTabId, closeTab } = useTabsStore.getState();
+        if (activeTabId) void closeTab(activeTabId);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [options.onExportPdf]);
+  }, [options.onExportPdf, options.onCopyRendered]);
 }

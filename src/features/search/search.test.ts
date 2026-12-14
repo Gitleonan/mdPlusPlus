@@ -35,6 +35,27 @@ describe('search', () => {
     expect(highlightMatches(root, 'cat')).toBe(1);
   });
 
+  it('skips code-block copy buttons, language badges and line-number gutters', () => {
+    root.innerHTML = [
+      '<div class="code-block-wrapper">',
+      '<button class="code-block-copy">复制</button>',
+      '<span class="code-block-lang">ts</span>',
+      '<div class="line-numbers"><span>1</span><span>2</span></div>',
+      '<pre><code>const uniqueToken = 1;</code></pre>',
+      '</div>',
+      '<p>visible ts copy</p>',
+    ].join('');
+
+    expect(highlightMatches(root, '复制')).toBe(0);
+    clearHighlights(root);
+    expect(highlightMatches(root, 'ts')).toBe(1);
+    expect(root.querySelector('.code-block-lang')?.querySelector('mark')).toBeNull();
+    clearHighlights(root);
+    expect(highlightMatches(root, '1')).toBe(1);
+    expect(root.querySelector('.line-numbers')?.querySelector('mark')).toBeNull();
+    expect(root.querySelector('code')?.querySelector('mark')).not.toBeNull();
+  });
+
   it('clearHighlights removes search marks', () => {
     root.innerHTML = '<p><mark class="search-mark">hi</mark></p>';
     clearHighlights(root);

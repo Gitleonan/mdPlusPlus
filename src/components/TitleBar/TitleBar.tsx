@@ -10,6 +10,7 @@ import { useRevisionStore } from '../../stores/revisionStore';
 import { useUpdateStore } from '../../stores/updateStore';
 import { openViaDialog } from '../../hooks/useOpenFile';
 import { openContainingFolder } from '../../ipc/opener';
+import { isMac } from '../../utils/platform';
 
 interface TitleBarProps {
   onExport: () => void;
@@ -67,9 +68,10 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
   const toggleZen = useZenStore((s) => s.toggle);
   const isEphemeral = useEphemeralStore((s) => s.enabled);
   const toggleEphemeral = useEphemeralStore((s) => s.toggle);
-  const isMonitoring = useRevisionStore(s => s.isRevisionMode);
-  const enableRevisionMode = useRevisionStore(s => s.enableRevisionMode);
-  const disableRevisionMode = useRevisionStore(s => s.disableRevisionMode);
+  const isMonitoring = useRevisionStore((s) => s.isRevisionMode);
+  const targetTabId = useRevisionStore((s) => s.targetTabId);
+  const hasCurrentRevision = useRevisionStore((s) => s.currentRevisionId != null);
+  const toggleRevisionMode = useRevisionStore((s) => s.toggleRevisionMode);
   const updateStatus = useUpdateStore((s) => s.status);
   const updateVersion = useUpdateStore((s) => s.info?.version ?? null);
   const openUpdateDialog = useUpdateStore((s) => s.openDialog);
@@ -101,12 +103,20 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
     Promise.resolve(action()).catch((err) => console.error('[tab menu] action failed', err));
   };
 
-  const handleToggleMonitoring = async () => {
-    if (isMonitoring) {
-      disableRevisionMode();
-    } else if (activeTab) {
-      enableRevisionMode(activeTab.source);
-    }
+  const tabNotReady = Boolean(
+    activeTab && (activeTab.isLoading || activeTab.loadError || activeTab.isLazy),
+  );
+  const showingRevisionPreview = Boolean(
+    isMonitoring && targetTabId === activeTabId && hasCurrentRevision,
+  );
+  const exportBlocked = isEditing || showingRevisionPreview;
+  const exportTitle = isEditing
+    ? `导出需在预览模式下使用，请先退出编辑 (${isMac() ? '⌘E' : 'Ctrl+E'})`
+    : showingRevisionPreview
+      ? `修订预览模式下不支持导出，请先停止监听变更 (${isMac() ? '⌘⇧R' : 'Ctrl+Shift+R'})`
+      : '导出 (Ctrl+P)';
+  const handleToggleMonitoring = () => {
+    void toggleRevisionMode();
   };
 
   const menuMotion = {
@@ -186,9 +196,15 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
         <button
           className={`titlebar-switch-btn ${isMonitoring ? 'titlebar-switch-btn-on' : ''}`}
           onClick={() => { void handleToggleMonitoring(); }}
-          disabled={!activeTab}
+          disabled={!activeTab || (!isMonitoring && tabNotReady)}
           aria-label={isMonitoring ? '停止监听变更' : '开始监听变更'}
-          title={isMonitoring ? '停止监听变更 (Ctrl+Shift+R)' : '监听变更 (Ctrl+Shift+R)'}
+          title={
+            !isMonitoring && activeTab?.loadError
+              ? '文件读取失败，无法监听变更'
+              : !isMonitoring && tabNotReady
+                ? '文件仍在加载，请稍候'
+                : isMonitoring ? '停止监听变更 (Ctrl+Shift+R)' : '监听变更 (Ctrl+Shift+R)'
+          }
         >
           <span className={isMonitoring ? 'switch-icon-on' : ''} style={{ display: 'inline-flex', alignItems: 'center' }}>
             <GitCompareArrows size={iconSize} strokeWidth={1.5} />
@@ -244,8 +260,8 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
           <button
             className="titlebar-tool-btn titlebar-export-btn"
             onClick={onExport}
-            title={isEditing ? '预览模式下才可导出' : '导出 (Ctrl+P)'}
-            disabled={isEditing}
+            title={exportTitle}
+            disabled={exportBlocked}
           >
             <Download size={iconSize} strokeWidth={1.6} />
             <span>导出</span>
