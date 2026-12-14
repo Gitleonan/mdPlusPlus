@@ -5,7 +5,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { computeLineDiff } from '../utils/diff';
-import { MAX_REVISIONS, applyHunkDecisions, useRevisionStore } from './revisionStore';
+import { MAX_REVISIONS, useRevisionStore } from './revisionStore';
 import { useTabsStore } from './tabsStore';
 import { useEditStore } from './editStore';
 import { useToastStore } from './toastStore';
@@ -224,20 +224,4 @@ describe('revisionStore', () => {
     expect(useRevisionStore.getState().isRevisionMode).toBe(false);
     expect(useRevisionStore.getState().targetTabId).toBeNull();
   });
-
-  describe('applyHunkDecisions', () => {
-  const oldSource = 'one\ntwo\nthree\n';
-  const newSource = 'ONE\ntwo\nthree\nfour\nfive\n';
-  const hunks = computeLineDiff(oldSource, newSource);
-
-  it('默认保留全部变更', () => {
-    expect(applyHunkDecisions(hunks, {}, true)).toBe(newSource);
-  });
-
-  it('rejected 组恢复旧行、丢弃新增行', () => {
-    expect(applyHunkDecisions(hunks, { 0: 'rejected' }, true)).toBe('one\ntwo\nthree\nfour\nfive\n');
-    expect(applyHunkDecisions(hunks, { 1: 'rejected' }, true)).toBe('ONE\ntwo\nthree\n');
-    expect(applyHunkDecisions(hunks, { 0: 'rejected', 1: 'rejected' }, true)).toBe(oldSource);
-  });
-});
 });

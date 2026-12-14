@@ -76,43 +76,6 @@ function segmentCount(revision: Revision): number {
   return countRevisionChanges(revision);
 }
 
-/**
- * 按变更组决定重建源码：accepted/pending 保留新内容，rejected 恢复旧内容。
- * 组编号与 groupChangeSegments(segmentHunks(hunks)) 一致。
- * computeLineDiff 的 content 不含换行符，重建时用 \n 拼接；
- * trailingNewline 表示原新文本是否以换行结尾（diff 会丢掉这个信息，由调用方补）。
- */
-export function applyHunkDecisions(
-  hunks: RevisionHunk[],
-  decisions: Record<number, HunkDecision>,
-  trailingNewline = false,
-): string {
-  const parts: string[] = [];
-  let groupIndex = 0;
-  let inGroup = false;
-
-  for (const hunk of hunks) {
-    if (hunk.type === 'unchanged') {
-      if (inGroup) {
-        inGroup = false;
-        groupIndex += 1;
-      }
-      parts.push(hunk.content);
-      continue;
-    }
-    inGroup = true;
-    const decision = decisions[groupIndex] ?? 'accepted';
-    if (decision === 'rejected') {
-      // 撤回：保留被删除的旧行，丢弃新增行
-      if (hunk.type === 'removed') parts.push(hunk.content);
-    } else if (hunk.type === 'added') {
-      parts.push(hunk.content);
-    }
-  }
-  if (parts.length === 0) return '';
-  return parts.join('\n') + (trailingNewline ? '\n' : '');
-}
-
 export const useRevisionStore = create<RevisionState>((set, get) => ({
   isRevisionMode: false,
   targetTabId: null,
