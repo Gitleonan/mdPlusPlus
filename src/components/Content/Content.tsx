@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { AlignCenter, ChevronUp, Maximize2, X } from 'lucide-react';
-import { normalizePathKey, useTabsStore } from '../../stores/tabsStore';
+import { useTabsStore } from '../../stores/tabsStore';
+import { normalizePathKey } from '../../utils/path';
 import { useZenStore } from '../../stores/zenStore';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { countChangeSegments, useRevisionStore } from '../../stores/revisionStore';
