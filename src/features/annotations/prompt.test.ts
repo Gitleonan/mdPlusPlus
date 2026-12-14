@@ -40,25 +40,23 @@ function resolved(
 }
 
 describe('buildAnnotationPrompt', () => {
-  it('按行号升序导出 open 批注，多行原文逐行加引用前缀', () => {
+  it('按行号升序导出 open 批注，每条压成一行', () => {
     const items = [
       resolved('b', 8, 9, '第二行\n第三行', '这里需要更清楚的描述'),
       resolved('a', 2, 2, '第一段', '补充例子'),
     ];
     expect(buildAnnotationPrompt('E:\\docs\\note.md', items)).toBe(
-      '请根据以下 2 条批注修改文件 `E:\\docs\\note.md`（仅修改批注涉及位置，保持其余内容与格式不变）：\n'
-      + '\n'
-      + '1. [第 2 行]\n'
-      + '   > 原文：\n'
-      + '   > 第一段\n'
-      + '   意见：补充例子\n'
-      + '\n'
-      + '2. [第 8-9 行]\n'
-      + '   > 原文：\n'
-      + '   > 第二行\n'
-      + '   > 第三行\n'
-      + '   意见：这里需要更清楚的描述\n',
+      '请按以下 2 条批注修改文件 `E:\\docs\\note.md`，只改批注涉及位置，其余内容与格式保持不变：\n'
+      + '#1 L2 「第一段」→ 补充例子\n'
+      + '#2 L8-9 「第二行\\n第三行」→ 这里需要更清楚的描述\n',
     );
+  });
+
+  it('多行意见与连续空白压成单行', () => {
+    const prompt = buildAnnotationPrompt('note.md', [
+      resolved('a', 1, 1, '  原文  第一行\n第二行  ', '第一句\n  第二句'),
+    ]);
+    expect(prompt).toContain('#1 L1 「原文 第一行\\n第二行」→ 第一句\\n 第二句');
   });
 
   it('跳过已解决与锚点失效的批注', () => {

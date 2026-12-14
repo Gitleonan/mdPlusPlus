@@ -36,6 +36,8 @@ export function PreviewAnnotations({ containerRef, enabled }: PreviewAnnotations
   const [composer, setComposer] = useState<ComposeState | null>(null);
   const sourceRef = useRef({ filePath: tabFilePath, source: tabSource });
   sourceRef.current = { filePath: tabFilePath, source: tabSource };
+  const resolvedRef = useRef(resolved);
+  resolvedRef.current = resolved;
 
   // 重绘 mark 与页边标号。子组件 effect 先于父组件（Content 注入 innerHTML）执行，
   // 因此延后一帧再画，确保块级行号已在 DOM 中。
@@ -82,14 +84,21 @@ export function PreviewAnnotations({ containerRef, enabled }: PreviewAnnotations
     };
   }, [containerRef, enabled, composer, tabId]);
 
-  // 批注 click → 面板联动
+  // 批注 click → 打开面板并定位到对应条目
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const onClick = (event: MouseEvent) => {
-      const mark = (event.target as Element | null)?.closest?.('.ann-mark');
-      const id = mark?.getAttribute('data-ann-id');
-      if (id) useAnnotationStore.getState().select(id);
+      const target = event.target as Element | null;
+      const hit = target?.closest?.('.ann-mark, .ann-badge');
+      const id = hit?.getAttribute('data-ann-id');
+      if (!id) return;
+      const store = useAnnotationStore.getState();
+      const item = resolvedRef.current.find((r) => r.annotation.id === id);
+      // 已解决的批注在「待处理」筛选下不可见，点开时切到「全部」
+      if (item?.annotation.status === 'resolved') store.setFilter('all');
+      store.setPanelOpen(true);
+      store.select(id);
     };
     const onLocate = (event: Event) => {
       const id = (event as CustomEvent<{ id?: string }>).detail?.id;

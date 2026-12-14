@@ -6,7 +6,6 @@ import { useRevisionStore } from '../../stores/revisionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { buildAnnotationPrompt } from '../../features/annotations/prompt';
 import { segmentHunks, groupChangeSegments } from '../../utils/diff';
-import { normalizeQuote } from '../../features/annotations/anchor';
 import type { ResolvedAnnotation } from '../../types';
 
 /**
@@ -31,20 +30,15 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** 复制并自动开启修订监听（基线锁定为当前源码）。 */
-async function copyAndListen(filePath: string, source: string, items: ResolvedAnnotation[]): Promise<void> {
+/** 复制压缩后的批注提示词；不自动开监听，只提示用户可按需开启 */
+async function copyForAi(filePath: string, items: ResolvedAnnotation[]): Promise<void> {
   const text = buildAnnotationPrompt(filePath, items);
   if (!text) {
     useToastStore.getState().push('没有待处理的批注可复制', 'info');
     return;
   }
   if (!(await copyToClipboard(text))) return;
-  if (!useRevisionStore.getState().isRevisionMode) {
-    useRevisionStore.getState().enableRevisionMode(source);
-    useToastStore.getState().push('已复制给 AI，并开启变更监听', 'success');
-  } else {
-    useToastStore.getState().push('已复制给 AI', 'success');
-  }
+  useToastStore.getState().push('已复制给 AI，可开启「监听变更」追踪它的修改', 'success');
 }
 
 function locateInPreview(id: string): boolean {
@@ -70,10 +64,9 @@ function jumpToRevisionGroup(groupIndex: number): boolean {
 interface ItemActionsProps {
   item: ResolvedAnnotation;
   filePath: string;
-  source: string;
 }
 
-function PanelItem({ item, filePath, source }: ItemActionsProps) {
+function PanelItem({ item, filePath }: ItemActionsProps) {
   const { annotation, index } = item;
   const selectedId = useAnnotationStore((s) => s.selectedId);
   const select = useAnnotationStore((s) => s.select);
@@ -110,6 +103,9 @@ function PanelItem({ item, filePath, source }: ItemActionsProps) {
           {item.startLine === item.endLine ? `第 ${item.startLine} 行` : `第 ${item.startLine}-${item.endLine} 行`}
         </span>
       </div>
+
+      {/* 原文引用：单行省略，便于扫一眼知道批注落在哪 */}
+      <p className="ann-item-quote" title={annotation.anchor.quote}>{annotation.anchor.quote}</p>
 
       {editing ? (
         <div className="ann-item-edit" onClick={(e) => e.stopPropagation()}>
@@ -165,7 +161,7 @@ function PanelItem({ item, filePath, source }: ItemActionsProps) {
         <button
           type="button"
           title="复制这条给 AI"
-          onClick={() => void copyAndListen(filePath, source, [item])}
+          onClick={() => void copyForAi(filePath, [item])}
         >
           <Copy size={13} strokeWidth={1.6} />
         </button>
@@ -205,17 +201,16 @@ export function AnnotationPanel() {
     ? resolved.filter((item) => item.annotation.status === 'open')
     : resolved;
 
-  // 面板里的选中项滚动到视野内
+  // 面板里的选中项滚动到视野内（从正文点开面板时也要生效）
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId || !panelOpen) return;
     document
       .querySelector(`.ann-item.ann-item-selected`)
       ?.scrollIntoView({ block: 'nearest' });
-  }, [selectedId]);
+  }, [selectedId, panelOpen]);
 
   if (!panelOpen || !activeTab) return null;
 
-  const source = normalizeQuote(activeTab.source);
   const openCount = resolved.filter((item) => item.annotation.status === 'open').length;
 
   return (
@@ -261,7 +256,6 @@ export function AnnotationPanel() {
               key={item.annotation.id}
               item={item}
               filePath={filePath}
-              source={source}
             />
           ))}
         </ul>
@@ -272,11 +266,11 @@ export function AnnotationPanel() {
           type="button"
           className="ann-copy-all"
           disabled={openCount === 0}
-          onClick={() => void copyAndListen(filePath, source, resolved)}
+          onClick={() => void copyForAi(filePath, resolved)}
         >
           <Copy size={13} strokeWidth={1.8} /> 复制给 AI
         </button>
-        <span className="ann-panel-hint">复制后自动监听外部修改，回来逐块确认</span>
+        <span className="ann-panel-hint">复制后开启「监听变更」可追踪 AI 修改</span>
       </footer>
     </aside>
   );

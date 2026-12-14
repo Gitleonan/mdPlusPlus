@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, StickyNote, Timer } from 'lucide-react';
+import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, MessageSquareText, Timer } from 'lucide-react';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { useEditStore } from '../../stores/editStore';
@@ -212,7 +212,7 @@ export function TitleBar({ onExport, onAbout, onThemeManager, onTabAutoClose }: 
           aria-label={annPanelOpen ? '关闭批注面板' : '打开批注面板'}
           title={annPanelOpen ? '关闭批注面板 (Ctrl+Shift+M)' : '批注面板 (Ctrl+Shift+M)'}
         >
-          <StickyNote size={iconSize} strokeWidth={1.6} />
+          <MessageSquareText size={iconSize} strokeWidth={1.6} />
           {pendingAnnotations > 0 && (
             <span className="titlebar-ann-badge">{pendingAnnotations > 99 ? '99+' : pendingAnnotations}</span>
           )}

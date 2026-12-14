@@ -62,7 +62,7 @@ describe('批注主闭环：创建 → 复制 → 外部改动 → diff → 逐�
     expect(prompt).toContain('e2e.md');
     expect(prompt).toContain('hello world');
     expect(prompt).toContain('把 hello 改成 hi');
-    expect(prompt).toContain('第 3 行');
+    expect(prompt).toContain('L3');
 
     // 3. 监听中：AI 从外部追加了一行
     useRevisionStore.getState().enableRevisionMode(V1);
