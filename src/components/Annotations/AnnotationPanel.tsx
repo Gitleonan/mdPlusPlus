@@ -38,7 +38,7 @@ async function copyForAi(filePath: string, items: ResolvedAnnotation[]): Promise
     return;
   }
   if (!(await copyToClipboard(text))) return;
-  useToastStore.getState().push('已复制给 AI，可开启「监听变更」追踪它的修改', 'success');
+  useToastStore.getState().push('已复制给 AI，开启「监听变更」可追踪它的修改', 'success');
 }
 
 function locateInPreview(id: string): boolean {
@@ -270,7 +270,7 @@ export function AnnotationPanel() {
         >
           <Copy size={13} strokeWidth={1.8} /> 复制给 AI
         </button>
-        <span className="ann-panel-hint">复制后开启「监听变更」可追踪 AI 修改</span>
+        <span className="ann-panel-hint">复制给 AI 后，开启「监听变更」可追踪它的修改</span>
       </footer>
     </aside>
   );

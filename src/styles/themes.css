@@ -3368,6 +3368,13 @@ body.is-hscroll-dragging {
 
 /* ---- 面板 ---- */
 
+@keyframes annPanelIn {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
 .ann-panel {
   display: flex;
   flex-direction: column;
@@ -3377,6 +3384,11 @@ body.is-hscroll-dragging {
   border-left: 1px solid var(--border);
   background: var(--bg);
   overflow: hidden;
+  animation: annPanelIn 0.18s var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ann-panel { animation: none; }
 }
 
 .ann-panel-head {
