@@ -1554,30 +1554,58 @@ a:focus-visible {
   background: var(--bg-secondary);
 }
 
+/* 双层编辑器共用同一套整数行盒与滚动槽，避免 textarea / pre 累积漂移 */
+.editor-textarea,
+.editor-highlight {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  padding: 24px max(32px, calc((100% - 780px) / 2));
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 24px;
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: 0;
+  word-spacing: 0;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  tab-size: 2;
+  -moz-tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-align: left;
+  text-indent: 0;
+  text-transform: none;
+  -webkit-text-size-adjust: 100%;
+  overflow-y: scroll;
+  overflow-x: hidden;
+  overscroll-behavior: none;
+}
+
 .editor-textarea {
-  flex: 1;
-  min-height: 0;
   resize: none;
-  border: none;
   outline: none;
   background: transparent;
   color: transparent;
   caret-color: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 13.5px;
-  line-height: 1.7;
-  padding: 24px max(32px, calc((100% - 780px) / 2));
-  tab-size: 2;
-  white-space: pre-wrap;
-  word-break: break-word;
-  position: relative;
   z-index: 2;
-  scroll-behavior: smooth;
 }
 
 .editor-textarea::placeholder {
   color: var(--fg-muted);
   opacity: 0.5;
+}
+
+.editor-textarea::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: transparent;
 }
 
 /* ── Editor Dual-Layer ──────────────────────────────────────── */
@@ -1588,47 +1616,62 @@ a:focus-visible {
   flex-direction: column;
   position: relative;
   overflow: hidden;
-}
-
-.editor-highlight {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  margin: 0;
-  padding: 24px max(32px, calc((100% - 780px) / 2));
-  font-family: var(--font-mono);
-  font-size: 13.5px;
-  line-height: 1.7;
-  tab-size: 2;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 1;
-  color: var(--fg-muted);
   background: var(--bg);
 }
 
-.editor-highlight-line {
-  display: block;
-  min-height: 1.7em;
+.editor-highlight {
+  pointer-events: none;
+  z-index: 1;
+  color: var(--fg-muted);
+  background: transparent;
+  scrollbar-color: transparent transparent;
 }
 
-/* 编辑器语法着色 */
-.ed-heading { color: var(--accent); font-weight: 600; }
-.ed-bold { color: var(--fg); font-weight: 700; }
-.ed-italic { font-style: italic; color: color-mix(in srgb, var(--fg) 85%, var(--accent)); }
+/* 保留与 textarea 相同的滚动槽宽度，只把高亮层滑块画成透明 */
+.editor-highlight::-webkit-scrollbar-thumb,
+.editor-highlight::-webkit-scrollbar-thumb:hover {
+  background: transparent;
+}
+
+.editor-highlight-line {
+  display: inline;
+}
+
+/* 语法着色不得改字重/斜体/盒模型，否则会让 caret 与 IME 下划线漂移 */
+.ed-heading,
+.ed-bold,
+.ed-italic,
+.ed-inline-code,
+.ed-link,
+.ed-image,
+.ed-blockquote,
+.ed-list-marker,
+.ed-hr,
+.ed-fence,
+.ed-strikethrough {
+  font-weight: 400;
+  font-style: normal;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.ed-heading { color: var(--accent); text-shadow: 0 0 0.01px currentColor; }
+.ed-bold { color: var(--fg); text-shadow: 0 0 0.01px currentColor; }
+.ed-italic { color: color-mix(in srgb, var(--fg) 85%, var(--accent)); }
 .ed-inline-code {
   color: var(--code-inline-fg);
   background: var(--code-inline-bg);
   border-radius: 3px;
-  padding: 1px 3px;
+  box-shadow: 0 0 0 1px var(--code-inline-bg);
 }
 .ed-link { color: var(--accent); text-decoration: underline; }
 .ed-image { color: var(--success); }
 .ed-blockquote { color: var(--fg-muted); opacity: 0.8; }
-.ed-list-marker { color: var(--accent); font-weight: 600; }
+.ed-list-marker { color: var(--accent); text-shadow: 0 0 0.01px currentColor; }
 /* 分割线用 --border 在浅色主题下几乎与背景同色，等宽字体下会像断成 `- - -`。
    提到 muted 色保证可读。 */
 .ed-hr { color: var(--fg-muted); opacity: 0.75; }
