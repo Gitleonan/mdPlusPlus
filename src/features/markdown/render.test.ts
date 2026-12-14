@@ -27,7 +27,7 @@ describe('renderMarkdown', () => {
   it('renders unordered list', () => {
     const html = renderMarkdown('- a\n- b');
     expect(html).toContain('<ul');
-    expect(html).toContain('<li>a</li>');
+    expect(html).toContain('>a</li>');
   });
 
   it('renders code block with language class', () => {
@@ -199,7 +199,7 @@ describe('renderMarkdown', () => {
   it('renders raw details when summary is on the same line', () => {
     const html = renderMarkdown('<details><summary>数据库 DDL</summary>\n\n内容\n\n</details>');
     expect(html).toContain('<summary class="md-details-summary">数据库 DDL</summary>');
-    expect(html).toContain('<p>内容</p>');
+    expect(html).toMatch(/<p[^>]*>内容<\/p>/);
   });
 
   it('keeps <details> inside fenced code untouched', () => {
@@ -307,14 +307,14 @@ describe('renderMarkdown', () => {
   it('renders definition lists', () => {
     const html = renderMarkdown('Term\n: Definition');
     expect(html).toContain('<dl');
-    expect(html).toContain('<dt>Term</dt>');
-    expect(html).toContain('<dd>Definition</dd>');
+    expect(html).toContain('>Term</dt>');
+    expect(html).toContain('>Definition</dd>');
   });
 
   it('supports multiple terms and definitions', () => {
     const html = renderMarkdown('Apple\n: 红\n: 也绿\n\nOrange\n: 橙');
-    expect(html.match(/<dt>/g)).toHaveLength(2);
-    expect(html.match(/<dd>/g)).toHaveLength(3);
+    expect(html.match(/<dt[\s>]/g)).toHaveLength(2);
+    expect(html.match(/<dd[\s>]/g)).toHaveLength(3);
   });
 
   // ── 综合测试：验证 test-features.md 中的关键语法 ──
@@ -408,7 +408,7 @@ describe('YAML frontmatter', () => {
       '---\ntags:\n  - a\n  - b\nmeta:\n  author: leo\n---\n# Body',
     );
     expect(html).toContain('md-props-list');
-    expect(html).toContain('<li>a</li>');
+    expect(html).toContain('>a</li>');
     expect(html).toContain('<li>b</li>');
     expect(html).toContain('md-props-nested');
     expect(html).toContain('author');
@@ -498,7 +498,7 @@ describe('Obsidian callouts', () => {
 
   it('renders foldable callouts as details', () => {
     const collapsed = renderMarkdown('> [!warning]-\n> hidden');
-    expect(collapsed).toContain('<details class="github-alert github-alert-warning">');
+    expect(collapsed).toMatch(/<details[^>]*class="github-alert github-alert-warning"/);
     expect(collapsed).not.toContain('open');
     expect(collapsed).toContain('<summary class="github-alert-title">Warning</summary>');
 

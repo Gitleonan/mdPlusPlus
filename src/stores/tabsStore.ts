@@ -8,6 +8,8 @@ import { useEphemeralStore } from './ephemeralStore';
 import { useEditStore } from './editStore';
 import { useDiscardConfirmStore } from './discardConfirmStore';
 import { useToastStore } from './toastStore';
+import { benchMark } from '../features/bench/bench';
+import { normalizePathKey } from '../utils/path';
 import type { RenderedMarkdown } from '../features/markdown/render';
 
 interface TabsState {
@@ -56,19 +58,6 @@ const scrollPositions = new Map<string, number>();
 let userOpenCount = 0;
 const SESSION_KEY = 'mdpp.openTabs.v1';
 
-/**
- * 路径比较归一化：统一分隔符并转小写用于去重。
- * Windows: 反斜杠 + 大小写不敏感 → 统一为反斜杠小写
- * macOS:   正斜杠 + HFS/APFS 默认大小写不敏感 → 仅转小写
- * Linux:   正斜杠 + 大小写敏感 → 保留原样
- */
-export function normalizePathKey(p: string): string {
-  if (isMac()) {
-    return p.toLowerCase();
-  }
-  return p.replace(/\//g, '\\').replace(/\\+/g, '\\').toLowerCase();
-}
-
 function isWindows(): boolean {
   return !isMac();
 }
@@ -109,9 +98,13 @@ type BuiltTab = Omit<Tab, 'id'>;
 
 async function buildTab(filePath: string): Promise<BuiltTab> {
   console.log('[buildTab] reading file:', filePath);
+  benchMark('t_ipc_read_start');
   const source = await readFile(filePath);
+  benchMark('t_ipc_read_end');
   console.log('[buildTab] file read, length:', source.length);
+  benchMark('t_md_parse_start');
   const { html, toc } = renderMarkdownDocument(source);
+  benchMark('t_md_parse_end');
   console.log('[buildTab] markdown rendered, toc:', toc.length, 'items');
   const fileName = filePath.split(/[/\\]/).pop() || filePath;
   return {

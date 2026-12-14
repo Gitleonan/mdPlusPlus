@@ -4,44 +4,11 @@ import { useEditStore } from '../../stores/editStore';
 import { useToastStore } from '../../stores/toastStore';
 import { writeFile } from '../../ipc/files';
 import { detectEol, normalizeEol, restoreEol } from '../../utils/eol';
+import { useAnnotationStore } from '../../stores/annotationStore';
+import { normalizeQuote } from '../../features/annotations/anchor';
 import { renderMarkdownDocument } from '../../features/markdown/render';
-
-/**
- * 对 Markdown 单行源码做轻量正则着色。
- * 用正则给标题/粗体/斜体/代码/链接/引用加 HTML 颜色标签。
- */
-function highlightMarkdownLine(line: string): string {
-  const esc = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-  if (line.length === 0) return '&#8203;';
-  if (/^```/.test(line)) return `<span class="ed-fence">${esc(line)}</span>`;
-
-  const headingMatch = line.match(/^(#{1,6}\s)(.*)/);
-  if (headingMatch) return `<span class="ed-heading">${esc(headingMatch[1])}${esc(headingMatch[2])}</span>`;
-  if (/^>\s?/.test(line)) return `<span class="ed-blockquote">${esc(line)}</span>`;
-
-  const listMatch = line.match(/^(\s*[-*+]\s|\s*\d+\.\s)/);
-  if (listMatch) return `<span class="ed-list-marker">${esc(listMatch[0])}</span>${esc(line.slice(listMatch[0].length))}`;
-  if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) return `<span class="ed-hr">${esc(line)}</span>`;
-
-  if (!/[`!\[\]*_~]/.test(line)) return esc(line);
-
-  let result = esc(line);
-  // 内联代码（单反引号）
-  result = result.replace(/`([^`]+)`/g, '<span class="ed-inline-code">`$1`</span>');
-  // 图片 + 链接（支持含嵌套括号的 URL，如 wiki 链接）
-  result = result.replace(/!\[([^\]]*)\]\(([^()]*(?:\([^()]*\)[^()]*?)*)\)/g, '<span class="ed-image">![$1]($2)</span>');
-  result = result.replace(/\[([^\]]+)\]\(([^()]*(?:\([^()]*\)[^()]*?)*)\)/g, '<span class="ed-link">[$1]($2)</span>');
-  // 粗体
-  result = result.replace(/(\*\*|__)(.+?)\1/g, '<span class="ed-bold">$1$2$1</span>');
-  // 斜体：lookahead/lookbehind 防止跨越粗体标记，[^<>()]+ 防止跨越 HTML 标签和 URL 括号
-  result = result.replace(/(?<!\*)\*(?!\*)([^<>()]+)(?<!\*)\*(?!\*)/g, '<span class="ed-italic">*$1*</span>');
-  result = result.replace(/(?<!_)_(?!_)([^<>()]+)(?<!_)_(?!_)/g, '<span class="ed-italic">_$1_</span>');
-  // 删除线
-  result = result.replace(/~~(.+?)~~/g, '<span class="ed-strikethrough">~~$1~~</span>');
-  return result;
-}
+import { highlightMarkdownLine } from './highlight';
+import { benchTypingEnd, benchTypingStart } from '../../features/bench/bench';
 
 function createHighlightedLine(line: string): HTMLSpanElement {
   const span = document.createElement('span');
@@ -127,6 +94,19 @@ export function Editor() {
     }
   }, []);
 
+  /**
+   * 高亮层宽度对齐 textarea 的内容盒。
+   * textarea 的原生滚动条只占它自己的宽度，两层宽度不一致时软换行点不同，
+   * 选区蓝块就会与高亮文字错行。clientWidth 含 padding、不含滚动条，两层
+   * padding 完全相同，因此同步 clientWidth 即可精确对齐。
+   */
+  const syncHighlightWidth = useCallback(() => {
+    const ta = textareaRef.current;
+    const pre = preRef.current;
+    if (!ta || !pre || ta.clientWidth === 0) return;
+    pre.style.width = `${ta.clientWidth}px`;
+  }, []);
+
   // 同步初始内容、编辑目标变化，以及非脏状态下的外部正文更新。
   //
   // 用户正在编辑时，textarea 才是当前草稿；只有用户确认刷新或当前文档
@@ -148,11 +128,21 @@ export function Editor() {
         preRef.current.style.transform = `translateY(-${scrollTop}px)`;
       }
       updateHighlight(normalized);
+      syncHighlightWidth();
       // 只有刚进入编辑/切换目标时才重置脏标记；非脏状态下跟随外部刷新
       // 不应改动 editStore，避免和用户下一次输入的状态提交交错。
       if (targetChanged && isDirty) setDirty(false);
     }
-  }, [activeTab?.id, activeTab?.source, isDirty, updateHighlight, setDirty]);
+  }, [activeTab?.id, activeTab?.source, isDirty, updateHighlight, setDirty, syncHighlightWidth]);
+
+  // 窗口缩放、滚动条出现/消失都会改变 textarea 的可用宽度，高亮层需随之对齐
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => syncHighlightWidth());
+    observer.observe(ta);
+    return () => observer.disconnect();
+  }, [syncHighlightWidth]);
 
   useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
@@ -166,8 +156,10 @@ export function Editor() {
     const val = textareaRef.current?.value ?? '';
     // 记录用户当前草稿，避免后续 effect 把它误判为外部变更。
     syncedSourceRef.current = val;
+    const typingStart = benchTypingStart();
     rafRef.current = requestAnimationFrame(() => {
       updateHighlight(val);
+      benchTypingEnd(typingStart);
     });
   }, [setDirty, updateHighlight]);
 
@@ -202,6 +194,8 @@ export function Editor() {
       const rendered = renderMarkdownDocument(saved);
       useTabsStore.getState().updateSource(activeTab.id, saved, rendered);
       markSaved();
+      // 本地保存后同步批注锚点（行号/偏移随编辑变化）
+      useAnnotationStore.getState().reanchor(activeTab.filePath, normalizeQuote(saved));
       setSaveState('saved');
       setTimeout(() => setSaveState('idle'), 1500);
     } catch (err) {

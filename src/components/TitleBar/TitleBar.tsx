@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText } from 'lucide-react';
+import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, StickyNote } from 'lucide-react';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { useEditStore } from '../../stores/editStore';
 import { useZenStore } from '../../stores/zenStore';
 import { useEphemeralStore } from '../../stores/ephemeralStore';
 import { useRevisionStore } from '../../stores/revisionStore';
+import { useAnnotationStore, selectResolved } from '../../stores/annotationStore';
 import { useUpdateStore } from '../../stores/updateStore';
 import { openViaDialog } from '../../hooks/useOpenFile';
 import { openContainingFolder } from '../../ipc/opener';
@@ -68,6 +69,10 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
   const isEphemeral = useEphemeralStore((s) => s.enabled);
   const toggleEphemeral = useEphemeralStore((s) => s.toggle);
   const isMonitoring = useRevisionStore(s => s.isRevisionMode);
+  const annPanelOpen = useAnnotationStore((s) => s.panelOpen);
+  const setAnnPanelOpen = useAnnotationStore((s) => s.setPanelOpen);
+  const resolvedAnnotations = useAnnotationStore(selectResolved(activeTab?.filePath));
+  const pendingAnnotations = resolvedAnnotations.filter((item) => item.annotation.status === 'open').length;
   const enableRevisionMode = useRevisionStore(s => s.enableRevisionMode);
   const disableRevisionMode = useRevisionStore(s => s.disableRevisionMode);
   const updateStatus = useUpdateStore((s) => s.status);
@@ -198,9 +203,23 @@ export function TitleBar({ onExport, onAbout, onThemeManager }: TitleBarProps) {
           </span>
         </button>
 
+        {/* 2. 批注面板 */}
+        <button
+          className={`titlebar-tool-btn titlebar-icon-btn titlebar-ann-btn ${annPanelOpen ? 'titlebar-tool-active' : ''}`}
+          onClick={() => setAnnPanelOpen(!annPanelOpen)}
+          disabled={!activeTab}
+          aria-label={annPanelOpen ? '关闭批注面板' : '打开批注面板'}
+          title={annPanelOpen ? '关闭批注面板 (Ctrl+Shift+M)' : '批注面板 (Ctrl+Shift+M)'}
+        >
+          <StickyNote size={iconSize} strokeWidth={1.6} />
+          {pendingAnnotations > 0 && (
+            <span className="titlebar-ann-badge">{pendingAnnotations > 99 ? '99+' : pendingAnnotations}</span>
+          )}
+        </button>
+
         <span className="titlebar-sep" aria-hidden="true" />
 
-        {/* 2. Zen 模式 */}
+        {/* 3. Zen 模式 */}
         <button
           className={`titlebar-tool-btn titlebar-icon-btn ${isZen ? 'titlebar-tool-active' : ''}`}
           onClick={toggleZen}

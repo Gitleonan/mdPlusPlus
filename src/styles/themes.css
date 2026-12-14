@@ -3164,3 +3164,506 @@ body.is-hscroll-dragging {
   background: var(--accent);
   color: #fff;
 }
+
+/* ===== 批注 v1（预览层）===== */
+
+.titlebar-ann-btn {
+  position: relative;
+}
+
+.titlebar-ann-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.md-content {
+  position: relative;
+}
+
+.ann-mark {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 2px;
+  padding: 0 1px;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.ann-mark-resolved {
+  background: transparent;
+  border-bottom: 1px dotted color-mix(in srgb, var(--fg-muted) 55%, transparent);
+}
+
+.ann-mark-selected {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-bottom-color: var(--accent);
+}
+
+.ann-gutter-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ann-badge {
+  position: absolute;
+  right: 10px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color var(--t-color), border-color var(--t-color);
+}
+
+.ann-badge:hover,
+.ann-badge.ann-badge-active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.ann-badge.ann-badge-resolved {
+  opacity: 0.45;
+}
+
+.ann-add-btn {
+  position: fixed;
+  z-index: 80;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+.ann-add-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ann-composer {
+  position: fixed;
+  z-index: 81;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+
+.ann-composer-quote {
+  max-height: 48px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+.ann-composer-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+
+.ann-composer-input:focus {
+  border-color: var(--accent);
+}
+
+.ann-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ann-composer-actions button {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ann-composer-actions button:hover {
+  color: var(--fg);
+}
+
+.ann-composer-save {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+
+.ann-composer-save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- 面板 ---- */
+
+.ann-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 264px;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.ann-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ann-panel-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.ann-panel-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.ann-panel-filters {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.ann-panel-filters button {
+  padding: 3px 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ann-panel-filters button.active {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+
+.ann-panel-close {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.ann-panel-close:hover {
+  color: var(--fg);
+}
+
+.ann-panel-empty {
+  padding: 28px 16px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.ann-list {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.ann-item {
+  padding: 10px;
+  margin-bottom: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.ann-item:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+.ann-item-selected {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.ann-item-resolved {
+  opacity: 0.6;
+}
+
+.ann-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.ann-item-index {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ann-chip {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.ann-chip-warn {
+  color: #c2410c;
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+}
+
+.ann-chip-done {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ann-item-lines {
+  margin-left: auto;
+  font-size: 10.5px;
+}
+
+.ann-item-comment {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ann-item-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ann-item-actions {
+  display: flex;
+  gap: 2px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.ann-item:hover .ann-item-actions,
+.ann-item-selected .ann-item-actions {
+  opacity: 1;
+}
+
+.ann-item-actions button {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.ann-item-actions button:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+
+.ann-item-actions .ann-item-delete:hover {
+  color: #dc2626;
+}
+
+.ann-item-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+
+.ann-item-edit-input:focus {
+  border-color: var(--accent);
+}
+
+.ann-item-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ann-item-edit-actions button {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ann-panel-foot {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.ann-copy-all {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ann-copy-all:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ann-copy-all:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ann-panel-hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--fg-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---- 修订预览逐块操作 ---- */
+
+.rev-block {
+  position: relative;
+}
+
+.rev-actions {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.rev-block:hover .rev-actions,
+.rev-block.rev-accepted .rev-actions {
+  opacity: 1;
+}
+
+.rev-action {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.rev-action:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--fg) 30%, transparent);
+}
+
+.rev-block.rev-accepted {
+  opacity: 0.55;
+}
+
+.monitoring-btn-done {
+  color: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .ann-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+  }
+}

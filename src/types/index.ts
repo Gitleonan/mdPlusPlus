@@ -45,3 +45,45 @@ export interface Revision {
   newSource: string;      // 变更后的完整源码
   hunks: RevisionHunk[];  // 行级 diff 结果
 }
+
+/** 批注锚点：quote + 前后文 + 行号 + 源码偏移，三级降级重定位用 */
+export interface AnnotationAnchor {
+  quote: string;               // 选中原文（LF 归一化）
+  prefix: string;              // 选区前最多 32 字符
+  suffix: string;              // 选区后最多 32 字符
+  startLine: number;           // 1-based 起始行号
+  endLine: number;             // 1-based 结束行号
+  sourceStart: number | null;  // LF 源码起偏移（编辑精确；预览反查命中回填）
+  sourceEnd: number | null;    // LF 源码止偏移
+  originView: 'preview' | 'editor';
+}
+
+export type AnnotationStatus = 'open' | 'resolved';
+export type AnchorState = 'anchored' | 'fuzzy' | 'orphaned';
+
+export interface Annotation {
+  id: string;
+  anchor: AnnotationAnchor;
+  comment: string;
+  status: AnnotationStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ResolvedAnnotation {
+  annotation: Annotation;
+  index: number;               // 按文档位置排序后的 1-based 展示序号（#1, #2...）
+  anchorState: AnchorState;
+  sourceStart: number | null;
+  sourceEnd: number | null;
+  startLine: number;
+  endLine: number;
+  linkedRevSegment?: number;   // 修订模式下关联的变更组索引
+}
+
+export interface AnnotationFile {
+  version: 1;
+  filePath: string;
+  updatedAt: number;
+  items: Annotation[];
+}

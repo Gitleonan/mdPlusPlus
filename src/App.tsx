@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { listen } from '@tauri-apps/api/event';
 import { TitleBar } from './components/TitleBar/TitleBar';
 import { Sidebar } from './components/Sidebar/Sidebar';
+import { AnnotationPanel } from './components/Annotations/AnnotationPanel';
 import { Content } from './components/Content/Content';
 import { Editor } from './components/Editor/Editor';
 import { Welcome } from './components/Welcome/Welcome';
@@ -23,6 +24,8 @@ import { useRevisionShortcuts } from './hooks/useRevisionShortcuts';
 import { useUpdater } from './hooks/useUpdater';
 import { useUnsavedCloseGuard } from './hooks/useUnsavedCloseGuard';
 import { useRevisionStore } from './stores/revisionStore';
+import { useAnnotationStore } from './stores/annotationStore';
+import { normalizeQuote } from './features/annotations/anchor';
 import { useFileWatcher } from './features/fileWatch/useFileWatcher';
 import { getStartupFiles } from './ipc/files';
 import { useRecentStore } from './stores/recentStore';
@@ -120,6 +123,12 @@ export default function App() {
     useRevisionStore.getState().disableRevisionMode();
   }, [activeTab?.id]);
 
+  // 当前标签变化（含懒加载补全源码）时载入批注并重定位；源码未变则跳过
+  useEffect(() => {
+    if (!activeTab) return;
+    void useAnnotationStore.getState().load(activeTab.filePath, normalizeQuote(activeTab.source));
+  }, [activeTab?.id, activeTab?.filePath, activeTab?.source]);
+
   // Zen 模式下 ESC 退出
   useEffect(() => {
     if (!isZen) return;
@@ -175,6 +184,7 @@ export default function App() {
             <Welcome />
           )}
         </AnimatePresence>
+        <AnnotationPanel />
       </div>
       <Lightbox />
       <ToastHost />

@@ -117,6 +117,8 @@ pub fn run() {
             commands::opener::register_file_association,
             commands::recent::list_recent,
             commands::recent::add_recent,
+            commands::annotations::read_annotations,
+            commands::annotations::write_annotations,
             watcher::watch_files,
         ])
         .build(tauri::generate_context!())

@@ -128,8 +128,8 @@ function normalizeDetails(source: string): string {
  * - 缩写: *[HTML]: Hyper Text Markup Language
  */
 export function renderMarkdown(source: string): string {
-  const { card, body } = renderBodyWithFrontMatter(source);
-  return card + md.render(prepareSource(body)).split(PIPE).join('|');
+  const { card, body, lineOffset } = renderBodyWithFrontMatter(source);
+  return card + md.render(prepareSource(body), { frontmatterLines: lineOffset }).split(PIPE).join('|');
 }
 
 export interface RenderedMarkdown {
@@ -144,11 +144,11 @@ export interface RenderedMarkdown {
  * 但打开/保存/外部变更三条路径都会调用，合并后能省掉一遍完整解析。
  */
 export function renderMarkdownDocument(source: string): RenderedMarkdown {
-  const body = renderBodyWithFrontMatter(source);
-  const env = {};
-  const tokens = md.parse(prepareSource(body.body), env);
+  const { card, body, lineOffset } = renderBodyWithFrontMatter(source);
+  const env = { frontmatterLines: lineOffset };
+  const tokens = md.parse(prepareSource(body), env);
   return {
-    html: body.card + md.renderer.render(tokens, md.options, env).split(PIPE).join('|'),
+    html: card + md.renderer.render(tokens, md.options, env).split(PIPE).join('|'),
     toc: collectToc(tokens),
   };
 }
@@ -164,11 +164,16 @@ function prepareSource(source: string): string {
 }
 
 /** frontmatter 在进入 markdown-it 前剥离，正文单独解析后再拼回卡片。 */
-function renderBodyWithFrontMatter(source: string): { card: string; body: string } {
+function renderBodyWithFrontMatter(source: string): {
+  card: string;
+  body: string;
+  lineOffset: number;
+} {
   const frontMatter = parseFrontMatter(source);
-  if (!frontMatter) return { card: '', body: source };
+  if (!frontMatter) return { card: '', body: source, lineOffset: 0 };
   return {
     card: renderFrontMatterCard(frontMatter.raw),
     body: frontMatter.body,
+    lineOffset: frontMatter.lineOffset,
   };
 }

@@ -1,12 +1,15 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { normalizePathKey, useTabsStore } from '../../stores/tabsStore';
+import { useTabsStore } from '../../stores/tabsStore';
+import { normalizePathKey } from '../../utils/path';
 import { useEditStore } from '../../stores/editStore';
 import { useRevisionStore } from '../../stores/revisionStore';
 import { readFile } from '../../ipc/files';
 import { renderMarkdownDocument } from '../markdown/render';
 import { computeLineDiff } from '../../utils/diff';
 import { useToastStore } from '../../stores/toastStore';
+import { useAnnotationStore } from '../../stores/annotationStore';
+import { normalizeQuote } from '../annotations/anchor';
 
 /** 监听 Rust 端 file-changed 事件，自动刷新被外部修改的文件 */
 export function useFileWatcher() {
@@ -46,6 +49,8 @@ export function useFileWatcher() {
             // 但侧边栏目录订阅 tab.toc，必须随最新内容更新；退出修订模式后也能直接显示最新内容
             const rendered = renderMarkdownDocument(newSource);
             updateSource(tab.id, newSource, rendered);
+            // 外部改动后重定位批注；修订模式下把批注关联到重叠的变更组
+            useAnnotationStore.getState().reanchor(tab.filePath, normalizeQuote(newSource), hunks);
           } catch (err) {
             console.error('revision reload failed', err);
           }
@@ -76,6 +81,7 @@ export function useFileWatcher() {
           if (source === tab.source) continue;
           const rendered = renderMarkdownDocument(source);
           updateSource(tab.id, source, rendered);
+          useAnnotationStore.getState().reanchor(tab.filePath, normalizeQuote(source));
         } catch (err) {
           console.error('reload failed', err);
         }

@@ -3,6 +3,7 @@ import { useSearchStore } from '../stores/searchStore';
 import { useThemeStore } from '../stores/themeStore';
 import { useEditStore } from '../stores/editStore';
 import { useZenStore } from '../stores/zenStore';
+import { useAnnotationStore } from '../stores/annotationStore';
 import { isMac } from '../utils/platform';
 import { openViaDialog } from './useOpenFile';
 
@@ -32,6 +33,15 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions = {}) {
       } else if (mod && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         void useEditStore.getState().toggleEditing();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed) {
+          useAnnotationStore.getState().setPanelOpen(true);
+          useAnnotationStore.getState().requestCompose();
+        } else {
+          useAnnotationStore.getState().togglePanel();
+        }
       }
     };
     window.addEventListener('keydown', onKey);

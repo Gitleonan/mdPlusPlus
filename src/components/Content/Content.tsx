@@ -18,6 +18,8 @@ import { highlightCodeBlocks } from '../../features/markdown/highlight';
 import { extractToc } from '../../features/markdown/toc';
 import { enhanceTables } from '../../features/markdown/table-resize';
 import { setupTabs } from '../../features/markdown/tabs';
+import { benchAsyncDone, benchFirstPaint } from '../../features/bench/bench';
+import { PreviewAnnotations } from './PreviewAnnotations';
 import type { RevisionHunk } from '../../types';
 
 interface ContentProps {
@@ -314,6 +316,7 @@ function RevisionPreview({
   const [html, setHtml] = useState<string | null>(null);
   const currentSegmentIndex = useRevisionStore((s) => s.currentSegmentIndex);
   const currentRevisionId = useRevisionStore((s) => s.currentRevisionId);
+  const hunkDecisions = useRevisionStore((s) => s.hunkDecisions);
   useEffect(() => {
     let cancelled = false;
     const theme =
@@ -385,6 +388,43 @@ function RevisionPreview({
     return attachPreviewInteractions(el, filePath);
   }, [html, filePath, newSource, hunks]);
 
+  // 每个变更块右上角的「保留 / 撤回」
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !html || !currentRevisionId) return;
+    el.querySelectorAll<HTMLElement>('.rev-block[data-rev-seg]').forEach((block) => {
+      const group = Number(block.dataset.revSeg);
+      const decision = hunkDecisions[`${currentRevisionId}:${group}`] ?? 'pending';
+      block.classList.toggle('rev-accepted', decision === 'accepted');
+      block.classList.toggle('rev-rejected', decision === 'rejected');
+      if (block.querySelector(':scope > .rev-actions')) return;
+      const bar = document.createElement('div');
+      bar.className = 'rev-actions';
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.className = 'rev-action rev-keep';
+      keep.textContent = '保留';
+      keep.title = '保留这一处修改';
+      keep.addEventListener('click', () => useRevisionStore.getState().acceptSegment(group));
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'rev-action rev-undo';
+      undo.textContent = '撤回';
+      undo.title = '撤回这一处修改（写回文件）';
+      undo.addEventListener('click', () => {
+        if (undo.disabled) return;
+        undo.disabled = true;
+        undo.textContent = '撤回中…';
+        void useRevisionStore.getState().rejectSegment(filePath, group).finally(() => {
+          undo.disabled = false;
+          undo.textContent = '撤回';
+        });
+      });
+      bar.append(keep, undo);
+      block.appendChild(bar);
+    });
+  }, [html, currentRevisionId, hunkDecisions, filePath]);
+
   // 导航只滚动，不重建 DOM / 图片 / Mermaid
   useEffect(() => {
     const el = containerRef.current;
@@ -419,6 +459,7 @@ function MonitoringIndicator() {
   const navigatePrev = useRevisionStore((s) => s.navigatePrev);
   const navigateNext = useRevisionStore((s) => s.navigateNext);
   const disableRevisionMode = useRevisionStore((s) => s.disableRevisionMode);
+  const hunkDecisions = useRevisionStore((s) => s.hunkDecisions);
 
   const currentRevision = revisions.find((r) => r.id === currentRevisionId) ?? null;
 
@@ -433,6 +474,10 @@ function MonitoringIndicator() {
   const addedCount = currentRevision?.hunks.filter((h) => h.type === 'added').length ?? 0;
   const removedCount = currentRevision?.hunks.filter((h) => h.type === 'removed').length ?? 0;
   const hasChanges = segTotal > 0;
+  const decidedCount = currentRevision
+    ? Object.keys(hunkDecisions).filter((key) => key.startsWith(`${currentRevision.id}:`)).length
+    : 0;
+  const allDecided = hasChanges && decidedCount >= segTotal;
 
   return (
     <div className="monitoring-indicator">
@@ -480,6 +525,17 @@ function MonitoringIndicator() {
       >
         下一个 →
       </button>
+
+      {allDecided && (
+        <button
+          type="button"
+          className="monitoring-btn monitoring-btn-done"
+          onClick={disableRevisionMode}
+          title="所有变更已确认，退出修订模式"
+        >
+          全部已确认 · 退出修订
+        </button>
+      )}
 
       {/* 停止监听 */}
       <button
@@ -595,7 +651,11 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
       .catch(console.error)
       .finally(() => {
         if (cancelled) return;
+        benchAsyncDone();
       });
+
+    // 基准构建中记录首帧可交互时刻（下一帧，等浏览器完成布局）
+    requestAnimationFrame(() => benchFirstPaint());
 
     // 图片点击 Lightbox（跳过被链接包裹的图片，如 badge）+ md/本地链接拦截
     const detachInteractions = attachPreviewInteractions(el, tab.filePath);
@@ -675,6 +735,7 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
             onMouseDown={() => ref.current?.focus({ preventScroll: true })}
             onKeyDown={handlePreviewSelectAll}
           />
+          <PreviewAnnotations containerRef={ref} enabled={!isRevisionMode} />
           <div className="word-count-badge">字数 {getMarkdownWordCount(tabSource ?? '')}</div>
           {isZen && <ZenHint />}
           {showBackToTop && (

@@ -14,6 +14,21 @@ import { setupCodeBlockTitle } from './code-features';
 import { setupMathDelimiters } from './math-delimiters';
 import { setupImageSize } from './image-size';
 
+/**
+ * 为块级元素注入源码行号属性（data-line-start/data-line-end，1-based）。
+ * 预览选区的源码反查、批注高亮定位都依赖它；frontmatter 的行偏移由 env 带入。
+ */
+function injectSourceLines(md: MarkdownIt): void {
+  md.core.ruler.push('source_line_attrs', (state) => {
+    const offset = Number((state.env as { frontmatterLines?: number }).frontmatterLines ?? 0);
+    for (const token of state.tokens) {
+      if (!token.map || !token.block) continue;
+      token.attrSet('data-line-start', String(token.map[0] + 1 + offset));
+      token.attrSet('data-line-end', String(token.map[1] + offset));
+    }
+  });
+}
+
 const EXTERNAL_PROTO = /^(https?|ftp|mailto|tel):/i;
 const MD_EXT = /\.(md|markdown)(\?|#|$)/i;
 
@@ -133,6 +148,7 @@ function buildMarkdownIt(html: boolean): MarkdownIt {
     .use(container, 'code-group', { render: codeGroupRender });
 
   // ── 自定义规则 ──
+  injectSourceLines(md);
   tagLinks(md);
   setupGitHubAlerts(md);
   setupCodeBlockTitle(md);

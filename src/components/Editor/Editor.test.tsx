@@ -61,6 +61,44 @@ describe('Editor', () => {
     expect(textarea?.scrollTop).toBe(320);
   });
 
+  it('aligns the highlight layer to the textarea content width, including after resizes', () => {
+    let contentWidth = 930;
+    const clientWidthDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'clientWidth',
+    );
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => contentWidth,
+    });
+    let notifyResize: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          notifyResize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const { container } = render(<Editor />);
+      const pre = container.querySelector<HTMLPreElement>('.editor-highlight')!;
+      expect(pre.style.width).toBe('930px');
+
+      // 滚动条消失后 textarea 变宽，高亮层要跟着对齐
+      contentWidth = 940;
+      act(() => notifyResize?.());
+      expect(pre.style.width).toBe('940px');
+    } finally {
+      vi.unstubAllGlobals();
+      if (clientWidthDescriptor) {
+        Object.defineProperty(HTMLTextAreaElement.prototype, 'clientWidth', clientWidthDescriptor);
+      }
+    }
+  });
+
   it('does not rebuild the whole highlight layer with innerHTML while typing', () => {
     vi.useFakeTimers();
     const source = Array.from({ length: 5_000 }, (_, i) => `line ${i + 1}`).join('\n');

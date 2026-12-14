@@ -1,4 +1,15 @@
 import '@testing-library/jest-dom/vitest';
+// 仅 vitest(Node) 环境存在此模块；项目未装 @types/node，构建时 tsc 会报 TS2307
+// @ts-expect-error node-only test polyfill
+import { webcrypto } from 'node:crypto';
+
+// jsdom 的 crypto 只有 getRandomValues，没有 subtle；批注文件键（SHA-256）在测试里需要它。
+if (typeof globalThis.crypto?.subtle === 'undefined') {
+  Object.defineProperty(globalThis, 'crypto', {
+    value: webcrypto,
+    configurable: true,
+  });
+}
 
 /**
  * 本机 Node 26 + vitest 2.1 + jsdom 25 的组合下，jsdom 环境没有注入 localStorage，
