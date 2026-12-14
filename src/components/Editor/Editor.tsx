@@ -1,10 +1,25 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
-import { useTabsStore } from '../../stores/tabsStore';
+import { normalizePathKey, useTabsStore } from '../../stores/tabsStore';
 import { useEditStore } from '../../stores/editStore';
 import { useToastStore } from '../../stores/toastStore';
 import { writeFile } from '../../ipc/files';
 import { detectEol, normalizeEol, restoreEol } from '../../utils/eol';
+import { isMac } from '../../utils/platform';
 import { renderMarkdownDocument } from '../../features/markdown/render';
+
+/** 同一路径的写盘任务串行化，防止跨编辑会话的旧写入反超覆盖新写入。 */
+const saveQueueByPath = new Map<string, Promise<void>>();
+
+function enqueueSaveByPath(filePath: string, task: () => Promise<void>): Promise<void> {
+  const key = normalizePathKey(filePath);
+  const prev = saveQueueByPath.get(key);
+  const next = prev ? prev.then(task, task) : task();
+  saveQueueByPath.set(key, next);
+  void next.finally(() => {
+    if (saveQueueByPath.get(key) === next) saveQueueByPath.delete(key);
+  });
+  return next;
+}
 
 /**
  * 对 Markdown 单行源码做轻量正则着色。
@@ -14,7 +29,7 @@ function highlightMarkdownLine(line: string): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  if (line.length === 0) return '&#8203;';
+  if (line.length === 0) return '';
   if (/^```/.test(line)) return `<span class="ed-fence">${esc(line)}</span>`;
 
   const headingMatch = line.match(/^(#{1,6}\s)(.*)/);
@@ -47,6 +62,8 @@ function createHighlightedLine(line: string): HTMLSpanElement {
   const span = document.createElement('span');
   span.className = 'editor-highlight-line';
   span.innerHTML = highlightMarkdownLine(line);
+  // 每行以字面 '\n' 收尾，让 <pre> 与 textarea 共用同一个 IFC，不再插入零宽空格。
+  span.appendChild(document.createTextNode('\n'));
   return span;
 }
 
@@ -95,6 +112,12 @@ function syncHighlightedLines(pre: HTMLPreElement, source: string, previousLines
   return nextLines;
 }
 
+function syncHighlightScroll(textarea: HTMLTextAreaElement, pre: HTMLPreElement | null) {
+  if (!pre) return;
+  pre.scrollTop = textarea.scrollTop;
+  pre.scrollLeft = textarea.scrollLeft;
+}
+
 /**
  * Markdown 文本编辑器——在编辑模式下替代 Content 区域。
  * 双层方案：透明 textarea 叠加高亮 <pre>，实现语法着色。
@@ -108,15 +131,24 @@ export function Editor() {
   const syncedTabIdRef = useRef<string | null>(null);
   /** 上次同步到 textarea 的正文，用于区分外部更新与用户自己的输入。 */
   const syncedSourceRef = useRef('');
+  const rafRef = useRef(0);
+  const composingRef = useRef(false);
+  const editRevisionRef = useRef(0);
+  const mountedRef = useRef(true);
+  const saveTimerRef = useRef<number | null>(null);
   const activeTab = useTabsStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const isDirty = useEditStore((s) => s.isDirty);
   const setDirty = useEditStore((s) => s.setDirty);
-  const markSaved = useEditStore((s) => s.markSaved);
-  const rafRef = useRef(0);
-  const composingRef = useRef(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  /** 更新高亮层 — 按行替换变更节点，不重建整篇 HTML */
+  const clearSaveTimer = useCallback(() => {
+    if (saveTimerRef.current != null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }, []);
+
+  /** 更新高亮层 — 按行替换变更节点，不重建整篇 HTML，并在高度变化后重同步滚动位置 */
   const updateHighlight = useCallback((source: string) => {
     if (preRef.current) {
       highlightedLinesRef.current = syncHighlightedLines(
@@ -124,7 +156,22 @@ export function Editor() {
         source,
         highlightedLinesRef.current,
       );
+      if (textareaRef.current) {
+        syncHighlightScroll(textareaRef.current, preRef.current);
+      }
     }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelAnimationFrame(rafRef.current);
+      if (saveTimerRef.current != null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
   }, []);
 
   // 同步初始内容、编辑目标变化，以及非脏状态下的外部正文更新。
@@ -138,87 +185,172 @@ export function Editor() {
       const externalChanged = normalized !== syncedSourceRef.current;
       const shouldSync = targetChanged || (!isDirty && externalChanged);
       if (!shouldSync) return;
+      // 同标签 IME 组合期间 textarea.value 是正在拼的草稿，绝不能被外部 source 盖掉；
+      // 切换目标标签时强制结束组合态并清掉旧 rAF。
+      if (!targetChanged && composingRef.current) return;
+      cancelAnimationFrame(rafRef.current);
+      if (targetChanged) {
+        composingRef.current = false;
+        editRevisionRef.current += 1;
+        clearSaveTimer();
+        setSaveState('idle');
+      } else {
+        editRevisionRef.current += 1;
+      }
       // 高亮层与 textarea 用同一份归一化文本，避免每行尾残留 \r 以及首次按键时全量重建
       syncedTabIdRef.current = activeTab.id;
       syncedSourceRef.current = normalized;
       textareaRef.current.value = normalized;
+      // 先填满 <pre> 再恢复 scrollTop，避免 <pre> 还是空内容时 scrollTop 被浏览器钳制到 0。
+      updateHighlight(normalized);
       const scrollTop = useTabsStore.getState().getScrollTop(activeTab.id);
       textareaRef.current.scrollTop = scrollTop;
-      if (preRef.current) {
-        preRef.current.style.transform = `translateY(-${scrollTop}px)`;
-      }
-      updateHighlight(normalized);
+      syncHighlightScroll(textareaRef.current, preRef.current);
       // 只有刚进入编辑/切换目标时才重置脏标记；非脏状态下跟随外部刷新
       // 不应改动 editStore，避免和用户下一次输入的状态提交交错。
       if (targetChanged && isDirty) setDirty(false);
     }
-  }, [activeTab?.id, activeTab?.source, isDirty, updateHighlight, setDirty]);
-
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+  }, [activeTab?.id, activeTab?.source, isDirty, updateHighlight, setDirty, clearSaveTimer]);
 
   const handleChange = useCallback(() => {
     setDirty(true);
-    // IME 组合期间（macOS 输入法）不更新高亮，防止干扰输入法和键盘事件
-    if (composingRef.current) return;
-    // 使用 requestAnimationFrame 替代 setTimeout(150ms)：
-    // 与浏览器渲染周期同步，减少布局抖动，降低 macOS WKWebView 丢键风险
-    cancelAnimationFrame(rafRef.current);
+    editRevisionRef.current += 1;
+    clearSaveTimer();
+    setSaveState((prev) => (prev === 'saved' ? 'idle' : prev));
     const val = textareaRef.current?.value ?? '';
     // 记录用户当前草稿，避免后续 effect 把它误判为外部变更。
     syncedSourceRef.current = val;
-    rafRef.current = requestAnimationFrame(() => {
+    cancelAnimationFrame(rafRef.current);
+    if (composingRef.current) {
       updateHighlight(val);
+      return;
+    }
+    const expectedTabId = syncedTabIdRef.current;
+    rafRef.current = requestAnimationFrame(() => {
+      if (!mountedRef.current || composingRef.current || syncedTabIdRef.current !== expectedTabId) {
+        return;
+      }
+      const latest = textareaRef.current?.value ?? val;
+      syncedSourceRef.current = latest;
+      updateHighlight(latest);
     });
-  }, [setDirty, updateHighlight]);
+  }, [setDirty, updateHighlight, clearSaveTimer]);
 
-  // IME 组合事件（macOS 输入法安全）：组合期间暂停高亮更新
   const handleCompositionStart = useCallback(() => {
     composingRef.current = true;
-  }, []);
+    // 取消挂起的普通输入 rAF，避免旧帧回写抹掉刚出现的 IME 组合文本。
+    cancelAnimationFrame(rafRef.current);
+    const val = textareaRef.current?.value ?? '';
+    if (val !== syncedSourceRef.current) {
+      syncedSourceRef.current = val;
+      updateHighlight(val);
+    }
+  }, [updateHighlight]);
 
-  const handleCompositionEnd = useCallback(() => {
-    composingRef.current = false;
+  const handleCompositionUpdate = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    const expectedTabId = syncedTabIdRef.current;
     const val = textareaRef.current?.value ?? '';
     syncedSourceRef.current = val;
     updateHighlight(val);
+    // WebKit 常在改 textarea.value 之前先发 compositionupdate，微任务里再读一次。
+    queueMicrotask(() => {
+      if (!mountedRef.current || syncedTabIdRef.current !== expectedTabId) return;
+      const latest = textareaRef.current?.value ?? '';
+      if (latest === syncedSourceRef.current) return;
+      syncedSourceRef.current = latest;
+      updateHighlight(latest);
+    });
   }, [updateHighlight]);
+
+  const handleCompositionEnd = useCallback(() => {
+    composingRef.current = false;
+    cancelAnimationFrame(rafRef.current);
+    const val = textareaRef.current?.value ?? '';
+    if (val !== syncedSourceRef.current) {
+      editRevisionRef.current += 1;
+      clearSaveTimer();
+      setSaveState((prev) => (prev === 'saved' ? 'idle' : prev));
+    }
+    syncedSourceRef.current = val;
+    updateHighlight(val);
+  }, [updateHighlight, clearSaveTimer]);
 
   const handleScroll = useCallback(() => {
     if (!activeTab || !textareaRef.current) return;
     useTabsStore.getState().setScrollTop(activeTab.id, textareaRef.current.scrollTop);
-    if (preRef.current) {
-      preRef.current.style.transform = `translateY(-${textareaRef.current.scrollTop}px)`;
-    }
+    syncHighlightScroll(textareaRef.current, preRef.current);
   }, [activeTab]);
 
   const handleSave = useCallback(async () => {
-    if (!activeTab || !textareaRef.current || saveState !== 'idle') return;
+    const editState = useEditStore.getState();
+    // 退出动画期间组件尚未卸载，必须确认仍在编辑态且当前编辑会话对应活动就绪标签。
+    if (!editState.isEditing) return;
+    const tabsState = useTabsStore.getState();
+    const tab = tabsState.tabs.find((t) => t.id === tabsState.activeTabId);
+    if (!tab || tab.isLoading || tab.loadError || tab.isLazy) return;
+    if (!textareaRef.current || syncedTabIdRef.current !== tab.id) return;
+    if (saveState === 'saving') return;
+
+    const targetTabId = tab.id;
+    const targetPath = tab.filePath;
+    const eol = detectEol(tab.source);
+    const saveRev = editRevisionRef.current;
     const raw = textareaRef.current.value;
     // textarea 会把 CRLF/CR 归一化为 LF，保存前还原文件原始行尾，避免改一个字导致全文件 diff
-    const saved = restoreEol(raw, detectEol(activeTab.source));
+    const saved = restoreEol(raw, eol);
+    clearSaveTimer();
     setSaveState('saving');
-    try {
-      await writeFile(activeTab.filePath, saved);
-      const rendered = renderMarkdownDocument(saved);
-      useTabsStore.getState().updateSource(activeTab.id, saved, rendered);
-      markSaved();
-      setSaveState('saved');
-      setTimeout(() => setSaveState('idle'), 1500);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[Editor] save failed:', err);
-      useToastStore.getState().push(`保存失败:${msg}`, 'error');
-      setSaveState('idle');
-    }
-  }, [activeTab, markSaved, saveState]);
 
-  // Ctrl+S 快捷键
+    await enqueueSaveByPath(targetPath, async () => {
+      const edit = useEditStore.getState();
+      edit.recordSelfSave(targetPath, saved);
+      try {
+        await writeFile(targetPath, saved);
+        edit.recordSelfSave(targetPath, saved);
+        const stillExists = useTabsStore.getState().tabs.some((t) => t.id === targetTabId);
+        if (stillExists) {
+          const rendered = renderMarkdownDocument(saved);
+          useTabsStore.getState().updateSource(targetTabId, saved, rendered);
+        }
+        const sameTab = mountedRef.current && syncedTabIdRef.current === targetTabId;
+        if (sameTab && editRevisionRef.current === saveRev) {
+          syncedSourceRef.current = raw;
+          edit.markSaved(targetPath, saved);
+          setSaveState('saved');
+          clearSaveTimer();
+          saveTimerRef.current = window.setTimeout(() => {
+            saveTimerRef.current = null;
+            if (mountedRef.current && syncedTabIdRef.current === targetTabId) {
+              setSaveState('idle');
+            }
+          }, 1500);
+          return;
+        }
+        if (sameTab && editRevisionRef.current !== saveRev) {
+          setSaveState('idle');
+          return;
+        }
+        // 保存中途切走了 tab：不要动新 tab 的 isDirty / saveState
+      } catch (err) {
+        edit.clearSelfSave(targetPath);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[Editor] save failed:', err);
+        useToastStore.getState().push(`保存失败:${msg}`, 'error');
+        if (mountedRef.current && syncedTabIdRef.current === targetTabId) {
+          setSaveState('idle');
+        }
+      }
+    });
+  }, [saveState, clearSaveTimer]);
+
+  // Ctrl+S / ⌘+S 快捷键
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = navigator.platform.includes('Mac') ? e.metaKey : e.ctrlKey;
+      const mod = isMac() ? e.metaKey : e.ctrlKey;
       if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSave();
+        void handleSave();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -234,8 +366,8 @@ export function Editor() {
         {isDirty && <span className="editor-dirty">● 未保存</span>}
         <button
           className={`editor-save-btn ${saveState === 'saved' ? 'editor-save-btn-done' : ''} ${saveState === 'saving' ? 'editor-save-btn-saving' : ''}`}
-          onClick={handleSave}
-          disabled={saveState !== 'idle'}
+          onClick={() => { void handleSave(); }}
+          disabled={saveState === 'saving'}
           title="保存 (Ctrl+S)"
         >
           {saveState === 'saving' ? '保存中…' : saveState === 'saved' ? '已保存 ✓' : '保存'}
@@ -260,8 +392,12 @@ export function Editor() {
           defaultValue={activeTab.source}
           onChange={handleChange}
           onCompositionStart={handleCompositionStart}
+          onCompositionUpdate={handleCompositionUpdate}
           onCompositionEnd={handleCompositionEnd}
           onScroll={handleScroll}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
           spellCheck={false}
           placeholder="输入 Markdown 内容…"
         />
