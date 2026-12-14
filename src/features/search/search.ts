@@ -18,7 +18,9 @@ export function highlightMatches(root: HTMLElement, keyword: string): number {
     acceptNode(node) {
       const p = node.parentElement;
       if (!p) return NodeFilter.FILTER_REJECT;
-      if (p.tagName === 'SCRIPT' || p.tagName === 'STYLE') return NodeFilter.FILTER_REJECT;
+      if (p.closest('script, style, .code-block-copy, .code-block-lang, .line-numbers')) {
+        return NodeFilter.FILTER_REJECT;
+      }
       return node.nodeValue && node.nodeValue.toLowerCase().includes(kwLower)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT;

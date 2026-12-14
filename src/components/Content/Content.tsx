@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { AlignCenter, ChevronUp, Maximize2, X } from 'lucide-react';
 import { useTabsStore } from '../../stores/tabsStore';
 import { normalizePathKey } from '../../utils/path';
 import { useZenStore } from '../../stores/zenStore';
 import { useLayoutStore } from '../../stores/layoutStore';
-import { countChangeSegments, useRevisionStore } from '../../stores/revisionStore';
+import { useRevisionStore } from '../../stores/revisionStore';
 import { useDiscardConfirmStore } from '../../stores/discardConfirmStore';
 import { useToastStore } from '../../stores/toastStore';
+import { useSearchStore } from '../../stores/searchStore';
 import { resolveImages } from '../../ipc/files';
 import { openExternalUrl, openLocalPath } from '../../ipc/opener';
 import { renderMermaidInContainer } from '../../features/markdown/mermaid';
@@ -14,8 +15,6 @@ import { injectAnchors } from '../../features/markdown/anchors';
 import { classifyLink, isDangerousLocalFile, resolveLocalPath } from '../../features/markdown/links';
 import { useLightbox } from '../../hooks/useLightbox';
 import { smoothScrollTo } from '../../utils/smoothScroll';
-import { segmentHunks, groupChangeSegments } from '../../utils/diff';
-import { renderMarkdown } from '../../features/markdown/render';
 import { parseFrontMatter } from '../../features/markdown/frontmatter';
 import { highlightCodeBlocks } from '../../features/markdown/highlight';
 import { extractToc } from '../../features/markdown/toc';
@@ -23,7 +22,8 @@ import { enhanceTables } from '../../features/markdown/table-resize';
 import { setupTabs } from '../../features/markdown/tabs';
 import { benchAsyncDone, benchFirstPaint } from '../../features/bench/bench';
 import { PreviewAnnotations } from './PreviewAnnotations';
-import type { RevisionHunk } from '../../types';
+import { countRevisionChanges, getRevisionPreview } from '../../features/markdown/revision-render';
+import type { Revision } from '../../types';
 
 interface ContentProps {
   contentRef?: React.RefObject<HTMLDivElement>;
@@ -86,6 +86,16 @@ function takePendingAnchor(filePath: string): string | null {
   const hash = pendingAnchorByPath.get(key) ?? null;
   if (hash) pendingAnchorByPath.delete(key);
   return hash;
+}
+
+/** 供测试查看跨文件锚点是否泄漏（生产代码无需调用） */
+export function peekPendingAnchorForTests(filePath: string): string | undefined {
+  return pendingAnchorByPath.get(normalizePathKey(filePath));
+}
+
+/** 供测试清空跨文件锚点缓存 */
+export function resetPendingAnchorsForTests(): void {
+  pendingAnchorByPath.clear();
 }
 
 /** 渲染完成后滚动到指定锚点；找不到标题就保持原位 */
@@ -319,20 +329,35 @@ function ZenHint() {
 }
 
 
-/** 修订模式预览视图：分组渲染，新增内容红色字体，删除内容带删除线 */
+/** 修订模式预览视图：整篇 AST 对齐渲染，新增红色、删除带删除线 */
 function RevisionPreview({
-  newSource,
-  oldSource,
+  revision,
   filePath,
-  hunks,
+  contentRef,
 }: {
-  newSource: string;
-  oldSource: string;
+  revision: Revision;
   filePath: string;
-  hunks: RevisionHunk[];
+  contentRef?: React.RefObject<HTMLDivElement>;
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [html, setHtml] = useState<string | null>(null);
+  const { oldSource, newSource, hunks } = revision;
+  const internalRef = useRef<HTMLDivElement>(null);
+  const containerRef = contentRef ?? internalRef;
+  const preview = useMemo(
+    () => {
+      try {
+        return getRevisionPreview(revision);
+      } catch (err) {
+        console.error('[RevisionPreview] render failed', err);
+        return { html: '<p>渲染失败</p>', changeCount: 0, segments: [] };
+      }
+    },
+    [revision, oldSource, newSource, hunks],
+  );
+  const [pair, setPair] = useState({ base: preview.html, html: preview.html });
+  if (pair.base !== preview.html) {
+    setPair({ base: preview.html, html: preview.html });
+  }
+  const html = pair.base === preview.html ? pair.html : preview.html;
   const currentSegmentIndex = useRevisionStore((s) => s.currentSegmentIndex);
   const currentRevisionId = useRevisionStore((s) => s.currentRevisionId);
   const hunkDecisions = useRevisionStore((s) => s.hunkDecisions);
@@ -340,43 +365,15 @@ function RevisionPreview({
     let cancelled = false;
     const theme =
       document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    (async () => {
-      try {
-        const segments = segmentHunks(hunks);
-        const changeGroups = groupChangeSegments(segments);
-        // 将每个段落渲染为 HTML；变更块外层带 id 锚点 + data-rev-seg
-        const parts: string[] = [];
-        segments.forEach((seg, segIdx) => {
-          if (seg.kind === 'unchanged') {
-            parts.push(renderMarkdown(seg.source));
-            return;
-          }
-          // 该段属于第几个变更点
-          const groupIdx = changeGroups.findIndex(g => g.includes(segIdx));
-          const blockId = groupIdx >= 0 ? `rev-seg-${groupIdx}` : '';
-          const idAttr = blockId ? ` id="${blockId}" data-rev-seg="${groupIdx}"` : '';
-          const cls = seg.kind === 'added' ? 'rev-add' : 'rev-del';
-          parts.push(
-            `<div class="rev-block ${cls}"${idAttr}>${renderMarkdown(seg.source)}</div>`,
-          );
-        });
-        const rendered = parts.join('\n');
-        // 先展示安全渲染结果；Shiki 只负责代码块着色，不阻塞正文。
-        if (!cancelled) setHtml(rendered);
-        void highlightCodeBlocks(rendered, theme)
-          .then((highlighted) => {
-            if (!cancelled) setHtml(highlighted);
-          })
-          .catch(console.error);
-      } catch (err) {
-        console.error('[RevisionPreview] render failed', err);
-        if (!cancelled) setHtml(`<p>渲染失败</p>`);
-      }
-    })();
+    void highlightCodeBlocks(preview.html, theme)
+      .then((highlighted) => {
+        if (!cancelled) setPair({ base: preview.html, html: highlighted });
+      })
+      .catch(console.error);
     return () => {
       cancelled = true;
     };
-  }, [newSource, oldSource, hunks]);
+  }, [preview.html]);
 
   // DOM 注入与增强只在文档内容变化时执行
   useEffect(() => {
@@ -396,6 +393,9 @@ function RevisionPreview({
 
     // ::: tabs 标签页
     setupTabs(el);
+
+    // 通知 SearchBar：DOM（含异步 Shiki 完成后的替换）已更新，重新挂载搜索高亮
+    useSearchStore.getState().bumpContentVersion();
 
     // 图片和 Mermaid
     Promise.all([
@@ -455,23 +455,21 @@ function RevisionPreview({
     });
   }, [currentSegmentIndex, currentRevisionId, html]);
 
-  if (!html) {
-    return (
-      <div className="loading-container">
-        <div className="loading-spinner" />
-        <p className="loading-text">正在渲染修订预览…</p>
-      </div>
-    );
-  }
-
   return (
-    <main className="md-content rev-preview" ref={containerRef} tabIndex={-1} />
+    <main
+      className="md-content rev-preview"
+      ref={containerRef}
+      tabIndex={-1}
+      onMouseDown={() => containerRef.current?.focus({ preventScroll: true })}
+      onKeyDown={handlePreviewSelectAll}
+    />
   );
 }
 
 /** 监听变更悬浮栏：光点状态 + 上一个/下一个导航 + 停止监听 */
-function MonitoringIndicator() {
+function MonitoringIndicator({ tabId }: { tabId: string | null }) {
   const isRevisionMode = useRevisionStore((s) => s.isRevisionMode);
+  const targetTabId = useRevisionStore((s) => s.targetTabId);
   const revisions = useRevisionStore((s) => s.revisions);
   const currentRevisionId = useRevisionStore((s) => s.currentRevisionId);
   const currentSegmentIndex = useRevisionStore((s) => s.currentSegmentIndex);
@@ -482,10 +480,10 @@ function MonitoringIndicator() {
 
   const currentRevision = revisions.find((r) => r.id === currentRevisionId) ?? null;
 
-  if (!isRevisionMode) return null;
+  if (!isRevisionMode || targetTabId !== tabId) return null;
 
   const revIndex = revisions.findIndex((r) => r.id === currentRevisionId);
-  const segTotal = currentRevision ? countChangeSegments(currentRevision.hunks) : 0;
+  const segTotal = currentRevision ? countRevisionChanges(currentRevision) : 0;
   // 是否处于可导航的最末/最前（跨 revision）
   const atFirst = revIndex <= 0 && currentSegmentIndex <= 0;
   const atLast = revIndex >= revisions.length - 1 && currentSegmentIndex >= segTotal - 1;
@@ -582,11 +580,14 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
   const contentWidth = useLayoutStore((s) => s.contentWidth);
   const toggleContentWidth = useLayoutStore((s) => s.toggleContentWidth);
 
-	// 修订模式状态
-	const isRevisionMode = useRevisionStore(s => s.isRevisionMode);
-	const currentRevision = useRevisionStore(s =>
-		s.revisions.find(r => r.id === s.currentRevisionId) ?? null,
-	);
+  const isRevisionMode = useRevisionStore((s) => s.isRevisionMode);
+  const targetTabId = useRevisionStore((s) => s.targetTabId);
+  const currentRevision = useRevisionStore((s) =>
+    s.revisions.find((r) => r.id === s.currentRevisionId) ?? null,
+  );
+  const showingRevisionPreview = Boolean(
+    isRevisionMode && targetTabId === tabId && currentRevision,
+  );
 
   const internalRef = useRef<HTMLDivElement>(null);
   const progressFillRef = useRef<HTMLDivElement>(null);
@@ -614,6 +615,7 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
   }, [ref]);
 
   useEffect(() => {
+    if (showingRevisionPreview) return;
     if (!ref.current || !tabId || tabHtml == null) return;
     // 通过 getState 读取，避免把 tab 整体写进 deps 而被滚动期间的引用刷新带歪。
     const tab = useTabsStore.getState().tabs.find((t) => t.id === tabId);
@@ -660,6 +662,8 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
     // ::: tabs 标签页
     setupTabs(el);
 
+    useSearchStore.getState().bumpContentVersion();
+
     let cancelled = false;
 
     // 解析图片和渲染 Mermaid
@@ -701,31 +705,28 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
       el.removeEventListener('scroll', onScroll);
       detachInteractions();
     };
-		}, [
-		    tabId,
-		    tabHtml,
-		    tabIsLoading,
-		    setScrollTop,
-		    ref,
-		    onActiveHeadingChange,
-		    syncReadingProgress,
-		    isRevisionMode, // 修复 Bug 3: 从修订模式切回预览时需重新填充 innerHTML
-		    currentRevision?.id, // 修复 Bug 2: 拒绝修订后 currentRevision 变为 null 时重新填充
-		  ]);
+  }, [
+    tabId,
+    tabHtml,
+    tabIsLoading,
+    setScrollTop,
+    ref,
+    onActiveHeadingChange,
+    syncReadingProgress,
+    showingRevisionPreview,
+  ]);
 
   if (!tabId || (tabHtml == null && !tabIsLoading)) return null;
 
-  // 修订模式 + 有当前修订：渲染新版本的 HTML 预览（而非原始 diff 文本）
-  if (isRevisionMode && currentRevision) {
+  if (showingRevisionPreview && currentRevision) {
     const tab = useTabsStore.getState().tabs.find((t) => t.id === tabId);
     return (
       <div className="content-shell">
-        <MonitoringIndicator />
+        <MonitoringIndicator tabId={tabId} />
         <RevisionPreview
-          newSource={currentRevision.newSource}
-          oldSource={currentRevision.oldSource}
+          revision={currentRevision}
           filePath={tab?.filePath ?? ''}
-          hunks={currentRevision.hunks}
+          contentRef={ref}
         />
         <div className="word-count-badge">字数 {getMarkdownWordCount(currentRevision.newSource)}</div>
         {isZen && <ZenHint />}
@@ -736,7 +737,7 @@ export function Content({ contentRef, onActiveHeadingChange }: ContentProps) {
   // 正常模式 / 修订模式无修订：保持原有结构，useEffect 正常填充 innerHTML
   return (
     <div className="content-shell">
-      <MonitoringIndicator />
+      <MonitoringIndicator tabId={tabId} />
       {tabIsLoading ? (
         <div className="loading-container">
           <div className="loading-spinner" />

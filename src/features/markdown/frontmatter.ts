@@ -7,8 +7,11 @@ export interface FrontMatter {
   raw: string;
   /** 去掉 frontmatter 后的正文 */
   body: string;
-  /** 正文首行在原文件中的行偏移（0-based，源代码行号 = token 行 + lineOffset） */
-  lineOffset: number;
+  /**
+   * 正文在规范化源码中的 0-based 起始行号。
+   * 等于开头空行 + 开分隔线 + YAML + 闭分隔线所消耗的行数。
+   */
+  bodyStartLine: number;
 }
 
 /**
@@ -48,7 +51,7 @@ export function parseFrontMatter(source: string): FrontMatter | null {
       raw: block.join('\n').replace(/^\n+/, '').replace(/\n+$/, ''),
       body: lines.slice(i + 1).join('\n'),
       // 前置空行 + 开分隔线 + 块内行 + 闭合分隔线，之后的正文行号从此偏移
-      lineOffset: openerLines + i + 1,
+      bodyStartLine: openerLines + i + 1,
     };
   }
 

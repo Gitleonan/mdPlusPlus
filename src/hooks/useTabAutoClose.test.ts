@@ -11,7 +11,6 @@ function makeTab(id: string, extra: Partial<Tab> = {}): Tab {
     html: '',
     highlightComplete: true,
     toc: [],
-    tocExpanded: {},
     isLoading: false,
     ...extra,
   };

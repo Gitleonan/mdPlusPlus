@@ -10,6 +10,7 @@ import { useDiscardConfirmStore } from './discardConfirmStore';
 import { useToastStore } from './toastStore';
 import { benchMark } from '../features/bench/bench';
 import { normalizePathKey } from '../utils/path';
+import { useRevisionStore } from './revisionStore';
 import type { RenderedMarkdown } from '../features/markdown/render';
 
 interface TabsState {
@@ -115,7 +116,6 @@ async function buildTab(filePath: string): Promise<BuiltTab> {
     // 首屏不等待 Shiki；后台任务完成前可能有未着色代码块。
     highlightComplete: !hasCodeBlocks(html),
     toc,
-    tocExpanded: {},
     isLoading: false,
   };
 }
@@ -182,6 +182,22 @@ function syncWatcherFromTabs(tabs: Tab[]) {
   syncImageScope?.(paths)?.catch(() => {
     // 同上：开发时前端可能早于命令注册
   });
+}
+
+/**
+ * 关掉标签时清掉滚动记忆、在途 Shiki 版本，并在监听目标被关时退出修订。
+ * 必须在 set() 回调外调用，避免嵌套写入 revisionStore。
+ */
+function cleanupClosedTabs(ids: string[]) {
+  if (ids.length === 0) return;
+  for (const id of ids) {
+    scrollPositions.delete(id);
+    highlightVersions.delete(id);
+  }
+  const rev = useRevisionStore.getState();
+  if (rev.targetTabId && ids.includes(rev.targetTabId)) {
+    rev.disableRevisionMode();
+  }
 }
 
 function syncSessionAndWatcher(tabs: Tab[], activeTabId: string | null) {
@@ -281,7 +297,6 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       html: '',
       highlightComplete: true,
       toc: [],
-      tocExpanded: {},
       isLoading: true,
     };
     if (activate) userOpenCount++;
@@ -334,10 +349,12 @@ export const useTabsStore = create<TabsState>((set, get) => ({
   },
 
   closeTabNow(id) {
+    let closed = false;
     set((s) => {
       const idx = s.tabs.findIndex((t) => t.id === id);
+      if (idx < 0) return s;
+      closed = true;
       const tabs = s.tabs.filter((t) => t.id !== id);
-      scrollPositions.delete(id);
       let activeTabId = s.activeTabId;
       if (activeTabId === id) {
         activeTabId = tabs[idx]?.id ?? tabs[idx - 1]?.id ?? null;
@@ -345,6 +362,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       syncSessionAndWatcher(tabs, activeTabId);
       return { tabs, activeTabId };
     });
+    if (closed) cleanupClosedTabs([id]);
   },
 
   async closeTabsToLeft(id) {
@@ -353,15 +371,17 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     const idx = s.tabs.findIndex((t) => t.id === id);
     if (idx <= 0) return;
     if (!await confirmClosingTabs(s, s.tabs.slice(0, idx))) return;
+    let closedIds: string[] = [];
     set((st) => {
       const i = st.tabs.findIndex((t) => t.id === id);
       if (i <= 0) return st;
+      closedIds = st.tabs.slice(0, i).map((t) => t.id);
       const tabs = st.tabs.slice(i);
       const activeTabId = tabs.some((t) => t.id === st.activeTabId) ? st.activeTabId : id;
       syncSessionAndWatcher(tabs, activeTabId);
-      st.tabs.slice(0, i).forEach((t) => scrollPositions.delete(t.id));
       return { tabs, activeTabId };
     });
+    cleanupClosedTabs(closedIds);
   },
 
   async closeTabsToRight(id) {
@@ -369,32 +389,33 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     const idx = s.tabs.findIndex((t) => t.id === id);
     if (idx < 0 || idx >= s.tabs.length - 1) return;
     if (!await confirmClosingTabs(s, s.tabs.slice(idx + 1))) return;
+    let closedIds: string[] = [];
     set((st) => {
       const i = st.tabs.findIndex((t) => t.id === id);
       if (i < 0 || i >= st.tabs.length - 1) return st;
+      closedIds = st.tabs.slice(i + 1).map((t) => t.id);
       const tabs = st.tabs.slice(0, i + 1);
       const activeTabId = tabs.some((t) => t.id === st.activeTabId) ? st.activeTabId : id;
       syncSessionAndWatcher(tabs, activeTabId);
-      st.tabs.slice(i + 1).forEach((t) => scrollPositions.delete(t.id));
       return { tabs, activeTabId };
     });
+    cleanupClosedTabs(closedIds);
   },
 
   async closeOtherTabs(id) {
     const s = get();
     if (!s.tabs.find((t) => t.id === id)) return;
     if (!await confirmClosingTabs(s, s.tabs.filter((t) => t.id !== id))) return;
+    let closedIds: string[] = [];
     set((st) => {
       const tab = st.tabs.find((t) => t.id === id);
       if (!tab) return st;
+      closedIds = st.tabs.filter((t) => t.id !== id).map((t) => t.id);
       const tabs = [tab];
       syncSessionAndWatcher(tabs, id);
-      // 保留当前 tab 的滚动记忆；只丢弃被关闭的其它 tab。
-      st.tabs.forEach((t) => {
-        if (t.id !== id) scrollPositions.delete(t.id);
-      });
       return { tabs, activeTabId: id };
     });
+    cleanupClosedTabs(closedIds);
   },
 
   syncSessionNow() {
@@ -420,11 +441,12 @@ export const useTabsStore = create<TabsState>((set, get) => ({
   },
 
   closeAllTabsNow() {
+    const closedIds = get().tabs.map((t) => t.id);
     set(() => {
       syncSessionAndWatcher([], null);
-      scrollPositions.clear();
       return { tabs: [], activeTabId: null };
     });
+    cleanupClosedTabs(closedIds);
   },
 
   moveTab(id, targetId) {
@@ -475,6 +497,8 @@ export const useTabsStore = create<TabsState>((set, get) => ({
   },
 
   updateSource(id, source, rendered) {
+    // 先抬版本，作废该标签在途的分块高亮；后台标签不再立即 scheduleHighlight。
+    highlightVersions.set(id, (highlightVersions.get(id) ?? 0) + 1);
     set((s) => ({
       tabs: s.tabs.map((t) => (
         t.id === id
@@ -484,11 +508,16 @@ export const useTabsStore = create<TabsState>((set, get) => ({
               html: rendered.html,
               toc: rendered.toc,
               highlightComplete: !hasCodeBlocks(rendered.html),
+              isLazy: false,
+              isLoading: false,
+              loadError: undefined,
             }
           : t
       )),
     }));
-    scheduleHighlight(set, id, rendered.html);
+    if (get().activeTabId === id) {
+      scheduleHighlight(set, id, rendered.html);
+    }
   },
 
   async reloadTab(id, options) {
@@ -507,7 +536,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       set((s) => ({
         tabs: s.tabs.map((t) => (
           t.id === id
-            ? { ...next, id, tocExpanded: t.tocExpanded, isLoading: false, isLazy: false }
+            ? { ...next, id, isLoading: false, isLazy: false }
             : t
         )),
         activeTabId: s.activeTabId,
@@ -579,7 +608,6 @@ export const useTabsStore = create<TabsState>((set, get) => ({
         html: '',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: index !== activeIndex,
         isLazy: index !== activeIndex,
       };
@@ -630,4 +658,14 @@ export const useTabsStore = create<TabsState>((set, get) => ({
 /** 供测试隔离滚动缓存（生产代码无需调用） */
 export function resetScrollPositionsForTests(): void {
   scrollPositions.clear();
+}
+
+/** 供测试读取某标签的高亮版本（关闭后应变为 undefined） */
+export function peekHighlightVersionForTests(id: string): number | undefined {
+  return highlightVersions.get(id);
+}
+
+/** 供测试隔离在途高亮版本（生产代码无需调用） */
+export function resetHighlightVersionsForTests(): void {
+  highlightVersions.clear();
 }

@@ -14,6 +14,7 @@ import { Editor } from './Editor';
 vi.mock('../../ipc/files', () => ({
   readFile: vi.fn(),
   watchFiles: vi.fn().mockResolvedValue(undefined),
+  syncImageScope: vi.fn().mockResolvedValue(undefined),
   writeFile: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -30,7 +31,6 @@ function tabFixture(overrides: Record<string, unknown> = {}) {
     html: '<p>doc</p>',
     highlightComplete: true,
     toc: [],
-    tocExpanded: {},
     isLoading: false,
     ...overrides,
   };

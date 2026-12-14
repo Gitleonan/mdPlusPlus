@@ -1,3 +1,4 @@
+import type Token from 'markdown-it/lib/token.mjs';
 import { md } from './plugins';
 import { collectToc } from './toc';
 import { parseFrontMatter, renderFrontMatterCard } from './frontmatter';
@@ -96,7 +97,9 @@ function normalizeDetails(source: string): string {
     if (DETAILS_OPEN.test(line)) {
       const summary = (lines[i + 1] ?? '').match(SUMMARY_LINE);
       if (summary) {
+        // 折叠两行 <details>+<summary> 时补一行空串，保证与原文 1:1 行数，避免修订行号漂移。
         out.push(`::: details ${summary[1].trim()}`);
+        out.push('');
         i++;
       } else {
         out.push('::: details Details');
@@ -127,9 +130,40 @@ function normalizeDetails(source: string): string {
  * - Emoji 短码: :smile: :heart:
  * - 缩写: *[HTML]: Hyper Text Markup Language
  */
+export interface ParsedMarkdownMeta {
+  frontMatterCard: string;
+  /** 1-based 最后一个 frontmatter 行；没有 frontmatter 时为 0 */
+  frontMatterEndLine: number;
+  /** 正文在源码中的 0-based 起始行 */
+  bodyStartLine: number;
+  tokens: Token[];
+  env: Record<string, unknown>;
+  restorePipes: (html: string) => string;
+}
+
+/**
+ * 解析完整文档：剥离 frontmatter、保护表格竖线，并返回 token / env 供修订对齐复用。
+ */
+export function parseMarkdownWithMeta(source: string): ParsedMarkdownMeta {
+  const frontMatter = parseFrontMatter(source);
+  const frontMatterCard = frontMatter ? renderFrontMatterCard(frontMatter.raw) : '';
+  const body = frontMatter ? frontMatter.body : source;
+  const bodyStartLine = frontMatter ? frontMatter.bodyStartLine : 0;
+  // injectSourceLines 依赖该 env 把 token 行号还原成源码行号，否则带 frontmatter 的文档批注会整体错行
+  const env: Record<string, unknown> = { frontmatterLines: bodyStartLine };
+  const tokens = md.parse(prepareSource(body), env);
+  return {
+    frontMatterCard,
+    frontMatterEndLine: frontMatter ? bodyStartLine : 0,
+    bodyStartLine,
+    tokens,
+    env,
+    restorePipes: (html) => html.split(PIPE).join('|'),
+  };
+}
+
 export function renderMarkdown(source: string): string {
-  const { card, body, lineOffset } = renderBodyWithFrontMatter(source);
-  return card + md.render(prepareSource(body), { frontmatterLines: lineOffset }).split(PIPE).join('|');
+  return renderMarkdownDocument(source).html;
 }
 
 export interface RenderedMarkdown {
@@ -144,12 +178,12 @@ export interface RenderedMarkdown {
  * 但打开/保存/外部变更三条路径都会调用，合并后能省掉一遍完整解析。
  */
 export function renderMarkdownDocument(source: string): RenderedMarkdown {
-  const { card, body, lineOffset } = renderBodyWithFrontMatter(source);
-  const env = { frontmatterLines: lineOffset };
-  const tokens = md.parse(prepareSource(body), env);
+  const parsed = parseMarkdownWithMeta(source);
   return {
-    html: card + md.renderer.render(tokens, md.options, env).split(PIPE).join('|'),
-    toc: collectToc(tokens),
+    html: parsed.frontMatterCard + parsed.restorePipes(
+      md.renderer.render(parsed.tokens, md.options, parsed.env),
+    ),
+    toc: collectToc(parsed.tokens),
   };
 }
 
@@ -161,19 +195,4 @@ export function renderMarkdownDocument(source: string): RenderedMarkdown {
  */
 function prepareSource(source: string): string {
   return protectTablePipes(normalizeDetails(preprocessImageSize(source)));
-}
-
-/** frontmatter 在进入 markdown-it 前剥离，正文单独解析后再拼回卡片。 */
-function renderBodyWithFrontMatter(source: string): {
-  card: string;
-  body: string;
-  lineOffset: number;
-} {
-  const frontMatter = parseFrontMatter(source);
-  if (!frontMatter) return { card: '', body: source, lineOffset: 0 };
-  return {
-    card: renderFrontMatterCard(frontMatter.raw),
-    body: frontMatter.body,
-    lineOffset: frontMatter.lineOffset,
-  };
 }

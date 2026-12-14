@@ -1,25 +1,15 @@
 import { useEffect } from 'react';
 import { useRevisionStore } from '../stores/revisionStore';
-import { useTabsStore } from '../stores/tabsStore';
+import { isMac } from '../utils/platform';
 
-/** Ctrl+Shift+R 切换监听变更模式 */
+/** Ctrl/⌘+Shift+R 切换监听变更模式；Caps Lock 下 key 可能是 'R' */
 export function useRevisionShortcuts() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'R') {
+      const mod = isMac() ? e.metaKey : e.ctrlKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'r') {
         e.preventDefault();
-        const { isRevisionMode, enableRevisionMode, disableRevisionMode } =
-          useRevisionStore.getState();
-
-        if (isRevisionMode) {
-          disableRevisionMode();
-        } else {
-          const { tabs, activeTabId } = useTabsStore.getState();
-          const activeTab = tabs.find(t => t.id === activeTabId);
-          if (activeTab) {
-            enableRevisionMode(activeTab.source);
-          }
-        }
+        void useRevisionStore.getState().toggleRevisionMode();
       }
     };
 

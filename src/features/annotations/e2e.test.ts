@@ -18,10 +18,6 @@ vi.mock('../../ipc/files', () => ({
   writeFile: vi.fn(async () => undefined),
 }));
 
-vi.mock('../markdown/render', () => ({
-  renderMarkdownDocument: () => ({ html: '', toc: [] }),
-}));
-
 const FILE = 'E:\\docs\\e2e.md';
 const V1 = '# Title\n\nhello world\n';
 const V2 = '# Title\n\nhello world\nnew line from AI\n';

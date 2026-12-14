@@ -38,7 +38,6 @@ describe('useUnsavedCloseGuard', () => {
         html: '<h1>Note</h1>',
         highlightComplete: true,
         toc: [],
-        tocExpanded: {},
         isLoading: false,
       }],
       activeTabId: 'tab-1',

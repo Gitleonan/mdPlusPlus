@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { useTabsStore } from './tabsStore';
+import {
+  peekHighlightVersionForTests,
+  resetHighlightVersionsForTests,
+  resetScrollPositionsForTests,
+  useTabsStore,
+} from './tabsStore';
+import { useRevisionStore } from './revisionStore';
 import { useEphemeralStore } from './ephemeralStore';
 import { useEditStore } from './editStore';
 import { resetDiscardConfirmForTests, useDiscardConfirmStore } from './discardConfirmStore';
@@ -15,9 +21,19 @@ describe('tabsStore', () => {
 
   beforeEach(() => {
     resetDiscardConfirmForTests();
+    resetScrollPositionsForTests();
+    resetHighlightVersionsForTests();
     useTabsStore.setState({ tabs: [], activeTabId: null });
     useEphemeralStore.setState({ enabled: false });
-    useEditStore.setState({ isEditing: false, isDirty: false, lastSaveAt: 0 });
+    useEditStore.setState({ isEditing: false, isDirty: false, lastSaveAt: 0, recentSaves: {} });
+    useRevisionStore.setState({
+      isRevisionMode: false,
+      targetTabId: null,
+      revisions: [],
+      currentRevisionId: null,
+      currentSegmentIndex: 0,
+      snapshotSource: '',
+    });
     localStorage.clear();
     invokeMock.mockResolvedValue('# Hello');
   });
@@ -519,5 +535,50 @@ describe('tabsStore', () => {
       paths: ['C:\\dir-b\\b.md'],
       generation: expect.any(Number),
     });
+  });
+
+  it('updateSource clears lazy flags and only highlights the active tab', async () => {
+    await useTabsStore.getState().openTab('C:/a.md');
+    await useTabsStore.getState().openTab('C:/b.md');
+    const [first, second] = useTabsStore.getState().tabs;
+    useTabsStore.setState({
+      tabs: useTabsStore.getState().tabs.map((t) => (
+        t.id === first.id
+          ? { ...t, isLazy: true, isLoading: true, loadError: 'stale' }
+          : t
+      )),
+    });
+
+    const codeHtml = '<div class="code-block-wrapper"><pre><code class="language-ts">const x = 1;</code></pre></div>';
+    useTabsStore.getState().updateSource(first.id, '```ts\nconst x = 1;\n```', {
+      html: codeHtml,
+      toc: [],
+    });
+
+    const updated = useTabsStore.getState().tabs.find((t) => t.id === first.id)!;
+    expect(updated.isLazy).toBe(false);
+    expect(updated.isLoading).toBe(false);
+    expect(updated.loadError).toBeUndefined();
+    expect(updated.highlightComplete).toBe(false);
+    expect(useTabsStore.getState().activeTabId).toBe(second.id);
+  });
+
+  it('cleans highlightVersions and disables revision when the monitored tab closes', async () => {
+    await useTabsStore.getState().openTab('C:/a.md');
+    await useTabsStore.getState().openTab('C:/b.md');
+    const [first, second] = useTabsStore.getState().tabs;
+    useRevisionStore.getState().enableRevisionMode('# Hello', first.id);
+    useTabsStore.getState().updateSource(first.id, '# Hello', {
+      html: '<pre><code class="language-js">ok</code></pre>',
+      toc: [],
+    });
+    expect(peekHighlightVersionForTests(first.id)).toBeTypeOf('number');
+
+    await useTabsStore.getState().closeTab(first.id);
+
+    expect(peekHighlightVersionForTests(first.id)).toBeUndefined();
+    expect(useRevisionStore.getState().isRevisionMode).toBe(false);
+    expect(useRevisionStore.getState().targetTabId).toBeNull();
+    expect(useTabsStore.getState().tabs.map((t) => t.id)).toEqual([second.id]);
   });
 });

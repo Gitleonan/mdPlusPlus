@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-md++ (package name: `mdplusplus`) is a lightweight Markdown viewer and editor for Windows and macOS, built with Tauri v2 (Rust backend + React/TypeScript frontend). Licensed MIT, version 0.5.0.
+md++ (package name: `mdplusplus`) is a lightweight Markdown viewer and editor for Windows and macOS, built with Tauri v2 (Rust backend + React/TypeScript frontend). Licensed MIT, version 0.5.1.
 
 ## Commands
 
@@ -24,12 +24,13 @@ First `pnpm tauri dev` compiles Rust dependencies (~5-10 min); subsequent starts
 
 ## CI/CD
 
-- **CI** (`.github/workflows/ci.yml`) — push/PR 到 `main`/`dev` 触发，跑类型检查、前端测试、构建检查与 Rust 测试
-- **Release** (`.github/workflows/release.yml`) — push `v*` tag 触发，自动构建安装包并创建 Draft Release
+- **CI** (`.github/workflows/ci.yml`) — push 到 `dev` 以及指向 `main`/`dev` 的 PR 触发，跑类型检查、前端测试、构建检查与 `cargo test --manifest-path src-tauri/Cargo.toml`
+- **Release** (`.github/workflows/release.yml`) — push `v*` tag 触发：`build-windows` 与 `build-macos` **并行**构建，再由 `publish` job 创建 **Draft Release** 并上传全部产物（含 `latest.json`）
 - Release 发布流程：改版本号 → `node scripts/sync-version.mjs` → `git tag v0.x.x` → `git push origin v0.x.x` → GitHub Actions 自动构建 → 手动 Publish
+- macOS CI 目标为 Apple Silicon `darwin-aarch64`（`macos-latest` 原生构建，不强制 Universal）
 - **自动更新**：完全托管在 GitHub Releases，详见 `AUTO_UPDATE.md`。要点：
-  - Windows job 先跑，macOS job `needs` 它——两个 job 并发会互相覆盖 `latest.json`
-  - 需要仓库 Secrets：`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+  - 两个平台先产出 artifact，`publish` 统一写 `latest.json`，避免并发互相覆盖
+  - 需要仓库 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（必填）/ `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（可为空）
   - `plugins.updater.pubkey` 为空时，本地构建和运行时更新检查都会失败
   - Draft Release 不对外可见，用户只有在 Publish 后才会收到更新
 
@@ -41,10 +42,12 @@ First `pnpm tauri dev` compiles Rust dependencies (~5-10 min); subsequent starts
 | `Ctrl+W` | Close current tab |
 | `Ctrl+F` | Full-text search |
 | `Ctrl+Shift+T` | Toggle light/dark theme |
+| `Ctrl+Shift+Z` | Toggle zen (distraction-free) mode |
 | `Ctrl+P` | Print / export PDF |
 | `Ctrl+Shift+C` | Copy rendered content |
 | `Ctrl+Shift+R` | Toggle revision mode (track changes) |
 | `Ctrl+E` | Toggle edit mode |
+| `Ctrl+S` | Save current file (edit mode) |
 
 macOS will use `⌘` instead of `Ctrl`.
 
@@ -55,11 +58,11 @@ macOS will use `⌘` instead of `Ctrl`.
 ### Backend (src-tauri/src/)
 
 - `lib.rs` — Tauri Builder setup, plugin registration, CLI arg parsing, emits `open-on-startup` event
-- `commands/files.rs` — `read_text_file`, `write_text_file`, custom theme and startup-file commands
-- `local_images.rs` — `mdpp-img` 自定义协议：批量解析本地图片 URL，只读文档目录内的图片扩展名
-- `commands/recent.rs` — `list_recent`/`add_recent` persisted to `recent.json` in app data dir
-- `commands/opener.rs` — `open_containing_folder`, `check_file_association`, `register_file_association` (file association management)
-- `watcher.rs` — `notify` crate with 300ms debounce, emits `file-changed` events to frontend
+- `commands/files.rs` — `read_text_file` / `write_text_file`（`atomic_write` 同目录临时文件 + `sync_all` + rename）、自定义主题读写（始终落在 `app_data_dir()/themes`，含一次性 `.migrated-v1` 迁移）
+- `local_images.rs` — `mdpp-img` 自定义协议；`sync_image_scope` 按当前打开文档同步允许的图片根目录
+- `commands/recent.rs` — `list_recent`/`add_recent` persisted to `recent.json` via `atomic_write`
+- `commands/opener.rs` — `open_containing_folder`、`open_local_file`（经 canonicalize + 危险扩展名二次校验后打开）；Windows `ShellExecuteW`（带 STA COM 初始化）；macOS 直接 FFI CoreServices/CoreFoundation 做文件关联（无 `swift` CLI）
+- `watcher.rs` — 监视**父目录**（`NonRecursive`）+ 300ms debounce，只把已登记文件的 `file-changed` 发给前端
 
 ### Frontend (src/)
 
@@ -89,7 +92,7 @@ Revision mode allows users to track and navigate changes in markdown files:
 - **Activation**: `Ctrl+Shift+R` or click the revision icon in TitleBar
 - **State**: `revisionStore` manages revision history, current revision, and segment navigation
 - **Diff computation**: `utils/diff.ts` uses the `diff` package for line-level diffing
-- **Rendering**: revision preview reuses safe `renderMarkdown()`; navigation only scrolls, never rebuilds the preview
+- **Rendering**: revision preview uses full-document AST alignment (`features/markdown/revision-render.ts::buildRevisionPreview`); navigation only scrolls, never rebuilds the preview
 - **Types**: `RevisionHunk`, `Revision` in `types/index.ts`
 - **Navigation**: Navigate between change segments within and across revisions
 

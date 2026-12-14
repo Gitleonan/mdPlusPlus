@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, ChevronUp, ChevronDown, Search } from 'lucide-react';
 import { useSearchStore } from '../../stores/searchStore';
 import { useTabsStore } from '../../stores/tabsStore';
+import { useRevisionStore } from '../../stores/revisionStore';
 import { highlightMatches, clearHighlights, focusMatch } from '../../features/search/search';
 
 interface SearchBarProps {
@@ -10,9 +11,12 @@ interface SearchBarProps {
 }
 
 export function SearchBar({ contentRef }: SearchBarProps) {
-  const { visible, keyword, total, current, setKeyword, setVisible, setResult, next, prev } =
+  const { visible, keyword, total, current, contentVersion, setKeyword, setVisible, setResult, next, prev } =
     useSearchStore();
   const activeTabId = useTabsStore((s) => s.activeTabId);
+  const showingRevision = useRevisionStore((s) => (
+    s.isRevisionMode && s.targetTabId === activeTabId && Boolean(s.currentRevisionId)
+  ));
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -34,7 +38,7 @@ export function SearchBar({ contentRef }: SearchBarProps) {
     return active?.html;
   });
 
-  // 搜索关键词或内容变化时重新高亮
+  // 搜索关键词或当前展示的预览 DOM 变化（含 Shiki 完成、切换修订）时重新高亮
   useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
@@ -44,19 +48,20 @@ export function SearchBar({ contentRef }: SearchBarProps) {
       return;
     }
     // 等 DOM 更新完毕后再搜索
-    requestAnimationFrame(() => {
-      const el = contentRef.current;
-      if (!el) return;
-      const total = highlightMatches(el, keyword);
-      if (total > 0) {
-        const marks = Array.from(el.querySelectorAll<HTMLElement>('mark.search-mark'));
-        focusMatch(marks, 0, el);
-        setResult(total, 0);
+    const rafId = requestAnimationFrame(() => {
+      const target = contentRef.current;
+      if (!target) return;
+      const count = highlightMatches(target, keyword);
+      if (count > 0) {
+        const marks = Array.from(target.querySelectorAll<HTMLElement>('mark.search-mark'));
+        focusMatch(marks, 0, target);
+        setResult(count, 0);
       } else {
         setResult(0, 0);
       }
     });
-  }, [keyword, activeTabId, tabHtml, contentRef, setResult]);
+    return () => cancelAnimationFrame(rafId);
+  }, [keyword, activeTabId, tabHtml, showingRevision, contentVersion, contentRef, setResult]);
 
   // 当前匹配项变化时聚焦
   useEffect(() => {
