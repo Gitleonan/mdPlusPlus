@@ -196,6 +196,18 @@ export function AnnotationPanel() {
   const setFilter = useAnnotationStore((s) => s.setFilter);
   const setPanelOpen = useAnnotationStore((s) => s.setPanelOpen);
   const selectedId = useAnnotationStore((s) => s.selectedId);
+  const clearAnnotations = useAnnotationStore((s) => s.clearAnnotations);
+  const [confirmingClear, setConfirmingClear] = useState(false);
+
+  useEffect(() => {
+    setConfirmingClear(false);
+  }, [filePath]);
+
+  useEffect(() => {
+    if (!confirmingClear) return;
+    const timer = window.setTimeout(() => setConfirmingClear(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [confirmingClear]);
 
   const items = filter === 'open'
     ? resolved.filter((item) => item.annotation.status === 'open')
@@ -212,6 +224,15 @@ export function AnnotationPanel() {
   if (!panelOpen || !activeTab) return null;
 
   const openCount = resolved.filter((item) => item.annotation.status === 'open').length;
+
+  const handleClear = () => {
+    if (!confirmingClear) {
+      setConfirmingClear(true);
+      return;
+    }
+    setConfirmingClear(false);
+    void clearAnnotations(filePath);
+  };
 
   return (
     <aside className="ann-panel" aria-label="批注面板">
@@ -234,6 +255,18 @@ export function AnnotationPanel() {
             全部
           </button>
         </div>
+        <button
+          type="button"
+          className={`ann-panel-clear${confirmingClear ? ' ann-panel-clear-confirming' : ''}`}
+          disabled={resolved.length === 0}
+          title={confirmingClear ? '再次点击确认清空' : '清空全部批注'}
+          onClick={handleClear}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setConfirmingClear(false);
+          }}
+        >
+          {confirmingClear ? '确认清空' : '清空'}
+        </button>
         <button
           type="button"
           className="ann-panel-close"

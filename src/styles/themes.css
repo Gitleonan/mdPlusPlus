@@ -2221,7 +2221,7 @@ html.view-transitioning *::after {
   accent-color: var(--accent);
 }
 
-.tab-auto-close-minutes {
+.tab-auto-close-limit {
   width: 72px;
   padding: 4px 8px;
   border: 1px solid var(--border);
@@ -2232,7 +2232,7 @@ html.view-transitioning *::after {
   font-size: 13px;
 }
 
-.tab-auto-close-minutes:disabled {
+.tab-auto-close-limit:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -3450,7 +3450,7 @@ body.is-hscroll-dragging {
 .ann-panel-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 10px 12px 8px;
   border-bottom: 1px solid var(--border);
 }
@@ -3501,6 +3501,32 @@ body.is-hscroll-dragging {
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
+}
+
+.ann-panel-clear {
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ann-panel-clear:hover:not(:disabled) {
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  color: #dc2626;
+}
+
+.ann-panel-clear:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ann-panel-clear-confirming {
+  background: color-mix(in srgb, #dc2626 12%, transparent);
+  color: #dc2626;
 }
 
 .ann-panel-close:hover {

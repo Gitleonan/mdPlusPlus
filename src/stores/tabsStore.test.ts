@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import {
+  getActivationRank,
   peekHighlightVersionForTests,
   resetHighlightVersionsForTests,
   resetScrollPositionsForTests,
@@ -141,10 +142,36 @@ describe('tabsStore', () => {
 
     await useTabsStore.getState().setActive(firstId);
 
-    expect(JSON.parse(localStorage.getItem('mdpp.openTabs.v1') || '{}')).toEqual({
+    expect(JSON.parse(localStorage.getItem('mdpp.openTabs.v1') || '{}')).toMatchObject({
       paths: ['C:\\a.md', 'C:\\b.md'],
       activePath: 'C:\\a.md',
     });
+  });
+
+  it('激活顺序随会话保存，重启恢复后仍能分辨最久未查看的标签', async () => {
+    await useTabsStore.getState().openTab('C:/a.md');
+    await useTabsStore.getState().openTab('C:/b.md');
+    await useTabsStore.getState().openTab('C:/c.md');
+    const [a, , c] = useTabsStore.getState().tabs;
+    await useTabsStore.getState().setActive(a.id);
+    await useTabsStore.getState().setActive(c.id);
+
+    // 模拟重启：标签 id 全部换新，只剩 localStorage 里的会话
+    useTabsStore.setState({ tabs: [], activeTabId: null });
+    await useTabsStore.getState().restoreSession();
+
+    const oldestFirst = [...useTabsStore.getState().tabs]
+      .sort((x, y) => getActivationRank(x.id) - getActivationRank(y.id))
+      .map((t) => t.fileName);
+    expect(oldestFirst).toEqual(['b.md', 'a.md', 'c.md']);
+  });
+
+  it('关闭标签后清掉激活序号', async () => {
+    await useTabsStore.getState().openTab('C:/a.md');
+    const id = useTabsStore.getState().tabs[0].id;
+    expect(getActivationRank(id)).toBeGreaterThan(0);
+    useTabsStore.getState().closeTabNow(id);
+    expect(getActivationRank(id)).toBe(0);
   });
 
   it('无痕模式下 openTab 不落盘会话', async () => {

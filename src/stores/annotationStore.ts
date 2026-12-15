@@ -49,6 +49,7 @@ interface AnnotationStoreState {
   updateComment: (filePath: string, id: string, comment: string) => Promise<void>;
   setStatus: (filePath: string, id: string, status: AnnotationStatus) => Promise<void>;
   remove: (filePath: string, id: string) => Promise<void>;
+  clearAnnotations: (filePath: string) => Promise<void>;
   reanchor: (filePath: string, source: string, hunks?: RevisionHunk[]) => void;
 }
 
@@ -143,6 +144,18 @@ export const useAnnotationStore = create<AnnotationStoreState>((set, get) => {
 
     async remove(filePath, id) {
       await persist(filePath, get().sources[fileKey(filePath)] ?? '', rawItems(filePath).filter((item) => item.id !== id));
+    },
+
+    async clearAnnotations(filePath) {
+      const key = fileKey(filePath);
+      const items = rawItems(filePath);
+      if (items.length === 0) return;
+      const removedIds = new Set(items.map((item) => item.id));
+      const selectedId = get().selectedId;
+      await persist(filePath, get().sources[key] ?? '', []);
+      if (selectedId && removedIds.has(selectedId) && get().selectedId === selectedId) {
+        set({ selectedId: null });
+      }
     },
 
     reanchor(filePath, source, hunks) {

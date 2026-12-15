@@ -54,6 +54,22 @@ function escapeHtml(value: string): string {
 }
 /** 滚动位置不属于文档内容，放独立 map 避免每次滚动都替换 tab 对象。 */
 const scrollPositions = new Map<string, number>();
+/**
+ * 每个标签最近一次被激活的序号，越大越近。自动回收据此判断谁最久没被切换到。
+ * 只比较先后，用递增序号而不是时间戳，连续打开多个文件时也不会并列。
+ */
+const activationRanks = new Map<string, number>();
+let activationSeq = 0;
+
+function markActivated(id: string): void {
+  activationRanks.set(id, ++activationSeq);
+}
+
+/** 标签的激活序号；从未激活过的返回 0，视为最久未查看 */
+export function getActivationRank(id: string): number {
+  return activationRanks.get(id) ?? 0;
+}
+
 // 用户主动打开文件的计数：restoreSession 结束时用它判断恢复期间是否有
 // 用户（或二次启动转发）打开过文件 —— 有则让位，不再把 active 抢回旧会话的 tab。
 let userOpenCount = 0;
@@ -63,9 +79,7 @@ function isWindows(): boolean {
   return !isMac();
 }
 
-function saveSession(tabs: Tab[], activeTabId: string | null) {
-  // 无痕会话：跳过写入，下次启动由 restoreSession 清掉旧会话
-  if (useEphemeralStore.getState().enabled) return;
+function writeSession(tabs: Tab[], activeTabId: string | null) {
   try {
     const activeTab = tabs.find((t) => t.id === activeTabId);
     localStorage.setItem(
@@ -73,6 +87,8 @@ function saveSession(tabs: Tab[], activeTabId: string | null) {
       JSON.stringify({
         paths: tabs.map((t) => t.filePath),
         activePath: activeTab?.filePath ?? null,
+        // 与 paths 一一对应，重启后仍能判断哪些标签最久没看
+        ranks: tabs.map((t) => getActivationRank(t.id)),
       }),
     );
   } catch {
@@ -80,15 +96,33 @@ function saveSession(tabs: Tab[], activeTabId: string | null) {
   }
 }
 
-function readSession(): { paths: string[]; activePath: string | null } | null {
+function saveSession(tabs: Tab[], activeTabId: string | null) {
+  // 无痕会话：跳过写入，下次启动由 restoreSession 清掉旧会话
+  if (useEphemeralStore.getState().enabled) return;
+  writeSession(tabs, activeTabId);
+}
+
+interface SavedSession {
+  paths: string[];
+  activePath: string | null;
+  /** 与 paths 一一对应的激活序号；旧版会话没有该字段，按 0 处理 */
+  ranks: number[];
+}
+
+function readSession(): SavedSession | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { paths?: unknown; activePath?: unknown };
+    const parsed = JSON.parse(raw) as { paths?: unknown; activePath?: unknown; ranks?: unknown };
     if (!Array.isArray(parsed.paths)) return null;
+    const savedRanks: unknown[] = Array.isArray(parsed.ranks) ? parsed.ranks : [];
+    const entries = parsed.paths
+      .map((path: unknown, index) => ({ path, rank: savedRanks[index] }))
+      .filter((e): e is { path: string; rank: unknown } => typeof e.path === 'string');
     return {
-      paths: parsed.paths.filter((p): p is string => typeof p === 'string'),
+      paths: entries.map((e) => e.path),
       activePath: typeof parsed.activePath === 'string' ? parsed.activePath : null,
+      ranks: entries.map((e) => (Number.isSafeInteger(e.rank) ? Number(e.rank) : 0)),
     };
   } catch {
     return null;
@@ -185,13 +219,14 @@ function syncWatcherFromTabs(tabs: Tab[]) {
 }
 
 /**
- * 关掉标签时清掉滚动记忆、在途 Shiki 版本，并在监听目标被关时退出修订。
+ * 关掉标签时清掉滚动记忆、激活序号、在途 Shiki 版本，并在监听目标被关时退出修订。
  * 必须在 set() 回调外调用，避免嵌套写入 revisionStore。
  */
 function cleanupClosedTabs(ids: string[]) {
   if (ids.length === 0) return;
   for (const id of ids) {
     scrollPositions.delete(id);
+    activationRanks.delete(id);
     highlightVersions.delete(id);
   }
   const rev = useRevisionStore.getState();
@@ -300,6 +335,8 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       isLoading: true,
     };
     if (activate) userOpenCount++;
+    // 后台打开的标签也从此刻算起，不能一出现就被当成最久未查看
+    markActivated(placeholderId);
     set((s) => {
       const tabs = [...s.tabs, placeholder];
       // 会话恢复不落盘 session，避免恢复过程中把上次会话的 activePath 覆盖掉；
@@ -420,17 +457,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
 
   syncSessionNow() {
     const s = get();
-    try {
-      localStorage.setItem(
-        SESSION_KEY,
-        JSON.stringify({
-          paths: s.tabs.map((t) => t.filePath),
-          activePath: s.tabs.find((t) => t.id === s.activeTabId)?.filePath ?? null,
-        }),
-      );
-    } catch {
-      // localStorage 不可用时跳过
-    }
+    writeSession(s.tabs, s.activeTabId);
   },
 
   async closeAllTabs() {
@@ -612,6 +639,9 @@ export const useTabsStore = create<TabsState>((set, get) => ({
         isLazy: index !== activeIndex,
       };
     });
+    // 接上上次会话的激活顺序；新序号从其后继续，保证本次激活的总是更近。
+    restored.forEach((tab, index) => activationRanks.set(tab.id, session.ranks[index]));
+    activationSeq = session.ranks.reduce((max, rank) => Math.max(max, rank), activationSeq);
     // 只有当前可见标签立即构建；其余标签保留占位，首次激活时再读取。
     const activeId = restored[activeIndex]?.id ?? null;
     set({ tabs: restored, activeTabId: activeId });
@@ -654,6 +684,11 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     }
   },
 }));
+
+// 打开、切换、关闭后自动选中相邻标签等路径都会改 activeTabId，统一在这里记录激活顺序。
+useTabsStore.subscribe((state, prev) => {
+  if (state.activeTabId && state.activeTabId !== prev.activeTabId) markActivated(state.activeTabId);
+});
 
 /** 供测试隔离滚动缓存（生产代码无需调用） */
 export function resetScrollPositionsForTests(): void {

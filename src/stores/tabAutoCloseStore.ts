@@ -1,42 +1,46 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'mdpp.tabAutoClose.v1';
-const DEFAULT_TIMEOUT_MINUTES = 30;
-const MIN_TIMEOUT_MINUTES = 1;
-/** 最多 24 小时，避免误填把超时变成"永不过期" */
-const MAX_TIMEOUT_MINUTES = 24 * 60;
+const DEFAULT_MAX_TABS = 20;
+export const MIN_MAX_TABS = 1;
+export const MAX_MAX_TABS = 100;
 
-interface TabAutoCloseState {
-  /** 是否启用长期未查看标签页自动关闭 */
+interface TabAutoCloseConfig {
+  /** 是否在标签数超过上限时自动关闭最久未查看的标签页 */
   enabled: boolean;
-  /** 闲置多久后关闭（分钟） */
-  timeoutMinutes: number;
+  /** 标签页数量上限 */
+  maxTabs: number;
+}
+
+interface TabAutoCloseState extends TabAutoCloseConfig {
   setEnabled: (enabled: boolean) => void;
-  setTimeoutMinutes: (minutes: number) => void;
+  setMaxTabs: (maxTabs: number) => void;
 }
 
-function clampMinutes(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_TIMEOUT_MINUTES;
-  return Math.min(MAX_TIMEOUT_MINUTES, Math.max(MIN_TIMEOUT_MINUTES, Math.round(value)));
+function clampMaxTabs(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_MAX_TABS;
+  return Math.min(MAX_MAX_TABS, Math.max(MIN_MAX_TABS, Math.round(value)));
 }
 
-function loadConfig(): { enabled: boolean; timeoutMinutes: number } {
+function loadConfig(): TabAutoCloseConfig {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { enabled: true, timeoutMinutes: DEFAULT_TIMEOUT_MINUTES };
-    const parsed = JSON.parse(raw) as { enabled?: unknown; timeoutMinutes?: unknown };
+    // 旧版按闲置分钟数回收，同一个键里只有 enabled 仍然有效；上限缺失时取默认值
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as {
+      enabled?: unknown;
+      maxTabs?: unknown;
+    };
     return {
       enabled: parsed.enabled !== false,
-      timeoutMinutes: clampMinutes(Number(parsed.timeoutMinutes)),
+      maxTabs: typeof parsed.maxTabs === 'number' ? clampMaxTabs(parsed.maxTabs) : DEFAULT_MAX_TABS,
     };
   } catch {
-    return { enabled: true, timeoutMinutes: DEFAULT_TIMEOUT_MINUTES };
+    return { enabled: true, maxTabs: DEFAULT_MAX_TABS };
   }
 }
 
-function persist(enabled: boolean, timeoutMinutes: number): void {
+function persist(config: TabAutoCloseConfig): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabled, timeoutMinutes }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
   } catch {
     // localStorage 不可用时仅本次会话生效
   }
@@ -47,12 +51,12 @@ export const useTabAutoCloseStore = create<TabAutoCloseState>((set, get) => ({
 
   setEnabled(enabled) {
     set({ enabled });
-    persist(enabled, get().timeoutMinutes);
+    persist({ enabled, maxTabs: get().maxTabs });
   },
 
-  setTimeoutMinutes(minutes) {
-    const timeoutMinutes = clampMinutes(minutes);
-    set({ timeoutMinutes });
-    persist(get().enabled, timeoutMinutes);
+  setMaxTabs(value) {
+    const maxTabs = clampMaxTabs(value);
+    set({ maxTabs });
+    persist({ enabled: get().enabled, maxTabs });
   },
 }));

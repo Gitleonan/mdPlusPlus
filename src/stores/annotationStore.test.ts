@@ -96,4 +96,27 @@ describe('annotationStore', () => {
     const other = useAnnotationStore.getState().byFile[normalizePathKey('E:/notes/other.md')];
     expect(other).toHaveLength(1);
   });
+
+  it('clearAnnotations 清空当前文件全部批注并同步持久化，不影响其他文件', async () => {
+    await useAnnotationStore.getState().create(FILE, SOURCE, makeAnchor(), '意见 A');
+    await useAnnotationStore.getState().create(FILE, SOURCE, makeAnchor(), '意见 B');
+    useAnnotationStore.getState().select(useAnnotationStore.getState().byFile[KEY][0].annotation.id);
+    useAnnotationStore.getState().setStatus(FILE, useAnnotationStore.getState().byFile[KEY][0].annotation.id, 'resolved');
+    const otherFile = 'E:/notes/other.md';
+    await useAnnotationStore.getState().create(otherFile, SOURCE, makeAnchor(), '文件 B');
+
+    await useAnnotationStore.getState().clearAnnotations(FILE);
+
+    expect(useAnnotationStore.getState().byFile[KEY]).toEqual([]);
+    expect(useAnnotationStore.getState().selectedId).toBeNull();
+    expect(useAnnotationStore.getState().byFile[normalizePathKey(otherFile)]).toHaveLength(1);
+
+    // 内存状态清空后从仓库重新加载，确认持久化同样为空
+    useAnnotationStore.setState((state) => ({
+      byFile: Object.fromEntries(Object.entries(state.byFile).filter(([key]) => key !== KEY)),
+      sources: {},
+    }));
+    await useAnnotationStore.getState().load(FILE, SOURCE);
+    expect(useAnnotationStore.getState().byFile[KEY]).toHaveLength(0);
+  });
 });
