@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, MessageSquareText, Timer } from 'lucide-react';
+import { Plus, RotateCw, Download, Sun, Moon, Pencil, Eye, Palette, Info, X, ScanEye, GitCompareArrows, Ghost, MoreHorizontal, ArrowUpCircle, FileText, MessageSquareText, Timer, Check } from 'lucide-react';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { useEditStore } from '../../stores/editStore';
 import { useZenStore } from '../../stores/zenStore';
 import { useEphemeralStore } from '../../stores/ephemeralStore';
+import { useSessionRestoreStore } from '../../stores/sessionRestoreStore';
 import { useRevisionStore } from '../../stores/revisionStore';
 import { useAnnotationStore, selectResolved } from '../../stores/annotationStore';
 import { useUpdateStore } from '../../stores/updateStore';
@@ -70,6 +71,8 @@ export function TitleBar({ onExport, onAbout, onThemeManager, onTabAutoClose }: 
   const toggleZen = useZenStore((s) => s.toggle);
   const isEphemeral = useEphemeralStore((s) => s.enabled);
   const toggleEphemeral = useEphemeralStore((s) => s.toggle);
+  const restoreTabsOnStartup = useSessionRestoreStore((s) => s.enabled);
+  const setRestoreTabsOnStartup = useSessionRestoreStore((s) => s.setEnabled);
   const isMonitoring = useRevisionStore((s) => s.isRevisionMode);
   const targetTabId = useRevisionStore((s) => s.targetTabId);
   const hasCurrentRevision = useRevisionStore((s) => s.currentRevisionId != null);
@@ -327,7 +330,7 @@ export function TitleBar({ onExport, onAbout, onThemeManager, onTabAutoClose }: 
           className={`titlebar-tool-btn titlebar-icon-btn ${moreMenu ? 'titlebar-tool-active' : ''}`}
           onClick={(e) => {
             e.stopPropagation();
-            const { x, y } = clampMenuToViewport(e.clientX, e.clientY, 4, true);
+            const { x, y } = clampMenuToViewport(e.clientX, e.clientY, 5, true);
             setMoreMenu({ x, y });
           }}
           aria-label="更多选项"
@@ -373,6 +376,18 @@ export function TitleBar({ onExport, onAbout, onThemeManager, onTabAutoClose }: 
               <button role="menuitem" onClick={() => { setMoreMenu(null); toggleEphemeral(); }}>
                 <Ghost size={13} strokeWidth={1.6} />
                 {isEphemeral ? '关闭无痕会话' : '开启无痕会话'}
+              </button>
+              <button
+                role="menuitemcheckbox"
+                aria-checked={restoreTabsOnStartup}
+                title="仅控制重启后恢复上次打开的标签，不影响最近文件或批注"
+                onClick={() => {
+                  setMoreMenu(null);
+                  setRestoreTabsOnStartup(!restoreTabsOnStartup);
+                }}
+              >
+                <Check size={13} strokeWidth={1.8} aria-hidden="true" style={{ opacity: restoreTabsOnStartup ? 1 : 0 }} />
+                启动时恢复标签页
               </button>
               <button role="menuitem" onClick={() => { setMoreMenu(null); onTabAutoClose(); }}>
                 <Timer size={13} strokeWidth={1.6} />

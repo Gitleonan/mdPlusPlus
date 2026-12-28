@@ -37,7 +37,7 @@ export const useEphemeralStore = create<EphemeralState>((set, get) => ({
     if (enabled) {
       useToastStore.getState().push('无痕会话已开启——关闭软件后当前标签页不会被保留', 'info');
     } else {
-      // 恢复留痕:以当前屏幕上的 tab 集为新基线立即落盘(所见即所留,不恢复开启前的旧会话)
+      // 恢复留痕：若启用标签页恢复，以当前 tab 集为新基线立即落盘。
       const s = useTabsStore.getState();
       s.syncSessionNow();
       useToastStore.getState().push('已退出无痕会话,恢复正常记录', 'success');

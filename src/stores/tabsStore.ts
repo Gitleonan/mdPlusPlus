@@ -5,6 +5,7 @@ import { hasCodeBlocks, highlightCodeBlocksChunked } from '../features/markdown/
 import { readFile, syncImageScope, watchFiles } from '../ipc/files';
 import { isMac } from '../utils/platform';
 import { useEphemeralStore } from './ephemeralStore';
+import { useSessionRestoreStore } from './sessionRestoreStore';
 import { useEditStore } from './editStore';
 import { useDiscardConfirmStore } from './discardConfirmStore';
 import { useToastStore } from './toastStore';
@@ -37,7 +38,7 @@ interface TabsState {
   closeTabNow: (id: string) => void;
   closeAllTabsNow: () => void;
   restoreSession: () => Promise<void>;
-  /** 无视无痕守卫立即落盘当前 tab 集(退出无痕时的"所见即所留"基线) */
+  /** 按当前会话设置同步当前 tab 集（退出无痕时的“所见即所留”基线） */
   syncSessionNow: () => void;
 }
 
@@ -96,9 +97,17 @@ function writeSession(tabs: Tab[], activeTabId: string | null) {
   }
 }
 
+function clearSavedSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // localStorage 不可用时无数据可清。
+  }
+}
+
 function saveSession(tabs: Tab[], activeTabId: string | null) {
-  // 无痕会话：跳过写入，下次启动由 restoreSession 清掉旧会话
-  if (useEphemeralStore.getState().enabled) return;
+  // 两个独立开关：无痕优先；关闭标签恢复时不再保存会话。
+  if (useEphemeralStore.getState().enabled || !useSessionRestoreStore.getState().enabled) return;
   writeSession(tabs, activeTabId);
 }
 
@@ -457,7 +466,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
 
   syncSessionNow() {
     const s = get();
-    writeSession(s.tabs, s.activeTabId);
+    saveSession(s.tabs, s.activeTabId);
   },
 
   async closeAllTabs() {
@@ -605,13 +614,9 @@ export const useTabsStore = create<TabsState>((set, get) => ({
   },
 
   async restoreSession() {
-    // 无痕会话：不恢复，并顺手清掉开启前遗留的旧会话数据
-    if (useEphemeralStore.getState().enabled) {
-      try {
-        localStorage.removeItem(SESSION_KEY);
-      } catch {
-        // localStorage 不可用时无数据可清
-      }
+    // 关闭恢复或开启无痕时，清理旧历史，避免以后意外重新打开。
+    if (useEphemeralStore.getState().enabled || !useSessionRestoreStore.getState().enabled) {
+      clearSavedSession();
       return;
     }
     if (get().tabs.length > 0) return;
@@ -684,6 +689,14 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     }
   },
 }));
+
+// 切换恢复设置时，不关闭任何已打开的标签；关闭仅清除会话快照，
+// 再开启以当前标签为基线（无痕模式下仍然不写入）。
+useSessionRestoreStore.subscribe((state, prev) => {
+  if (state.enabled === prev.enabled) return;
+  if (!state.enabled) clearSavedSession();
+  else useTabsStore.getState().syncSessionNow();
+});
 
 // 打开、切换、关闭后自动选中相邻标签等路径都会改 activeTabId，统一在这里记录激活顺序。
 useTabsStore.subscribe((state, prev) => {

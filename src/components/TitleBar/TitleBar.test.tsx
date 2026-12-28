@@ -3,6 +3,8 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useEditStore } from '../../stores/editStore';
 import { useRevisionStore } from '../../stores/revisionStore';
+import { useSessionRestoreStore } from '../../stores/sessionRestoreStore';
+import { useEphemeralStore } from '../../stores/ephemeralStore';
 import { TitleBar } from './TitleBar';
 import { openContainingFolder } from '../../ipc/opener';
 
@@ -17,6 +19,8 @@ vi.mock('../../ipc/opener', () => ({
 
 beforeEach(() => {
   vi.mocked(openContainingFolder).mockClear();
+  useEphemeralStore.setState({ enabled: false });
+  useSessionRestoreStore.setState({ enabled: true });
   useEditStore.setState({ isEditing: false, isDirty: false, lastSaveAt: 0, recentSaves: {} });
   useRevisionStore.setState({
     isRevisionMode: false,
@@ -59,6 +63,23 @@ describe('TitleBar tab context menu', () => {
       expect(openContainingFolder).toHaveBeenCalledWith('C:\\docs\\note.md');
     });
   }, 20_000);
+
+  it('toggles startup tab restoration from More without closing the active tab', async () => {
+    render(<TitleBar onExport={vi.fn()} onAbout={vi.fn()} onThemeManager={vi.fn()} onTabAutoClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '更多选项' }));
+    const item = await screen.findByRole('menuitemcheckbox', { name: '启动时恢复标签页' });
+    expect(item).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(item);
+    expect(useSessionRestoreStore.getState().enabled).toBe(false);
+    expect(localStorage.getItem('mdpp.restoreTabsOnStartup')).toBe('0');
+    expect(screen.getByText('note.md')).toBeInTheDocument();
+    expect(useEphemeralStore.getState().enabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '更多选项' }));
+    const unchecked = await screen.findByRole('menuitemcheckbox', { name: '启动时恢复标签页' });
+    expect(unchecked).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(unchecked);
+    expect(useSessionRestoreStore.getState().enabled).toBe(true);
+  });
 
   it('disables monitoring while the active tab is loading, failed, or lazy', () => {
     useTabsStore.setState((s) => ({

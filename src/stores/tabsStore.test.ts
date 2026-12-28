@@ -9,6 +9,7 @@ import {
 } from './tabsStore';
 import { useRevisionStore } from './revisionStore';
 import { useEphemeralStore } from './ephemeralStore';
+import { useSessionRestoreStore } from './sessionRestoreStore';
 import { useEditStore } from './editStore';
 import { resetDiscardConfirmForTests, useDiscardConfirmStore } from './discardConfirmStore';
 
@@ -26,6 +27,7 @@ describe('tabsStore', () => {
     resetHighlightVersionsForTests();
     useTabsStore.setState({ tabs: [], activeTabId: null });
     useEphemeralStore.setState({ enabled: false });
+    useSessionRestoreStore.setState({ enabled: true });
     useEditStore.setState({ isEditing: false, isDirty: false, lastSaveAt: 0, recentSaves: {} });
     useRevisionStore.setState({
       isRevisionMode: false,
@@ -189,6 +191,55 @@ describe('tabsStore', () => {
     useEphemeralStore.getState().toggle();
     await useTabsStore.getState().restoreSession();
     expect(useTabsStore.getState().tabs).toHaveLength(0);
+    expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
+  });
+
+  it('disabling restore clears the saved session without closing live tabs or enabling incognito', async () => {
+    await useTabsStore.getState().openTab('C:/a.md');
+    expect(localStorage.getItem('mdpp.openTabs.v1')).not.toBeNull();
+    useSessionRestoreStore.getState().setEnabled(false);
+    expect(useTabsStore.getState().tabs.map((t) => t.fileName)).toEqual(['a.md']);
+    expect(useEphemeralStore.getState().enabled).toBe(false);
+    expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
+
+    await useTabsStore.getState().openTab('C:/b.md');
+    useTabsStore.getState().syncSessionNow();
+    expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
+  });
+
+  it('disabled restore skips stale session reads on startup and clears them', async () => {
+    useSessionRestoreStore.getState().setEnabled(false);
+    localStorage.setItem('mdpp.openTabs.v1', JSON.stringify({
+      paths: ['C:\\old.md'], activePath: 'C:\\old.md',
+    }));
+    invokeMock.mockClear();
+    await useTabsStore.getState().restoreSession();
+    expect(useTabsStore.getState().tabs).toHaveLength(0);
+    expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('re-enabling restore uses current live tabs as the next session baseline', async () => {
+    await useTabsStore.getState().openTab('C:/old.md');
+    useSessionRestoreStore.getState().setEnabled(false);
+    await useTabsStore.getState().closeAllTabs();
+    await useTabsStore.getState().openTab('C:/new.md');
+    useSessionRestoreStore.getState().setEnabled(true);
+    expect(JSON.parse(localStorage.getItem('mdpp.openTabs.v1') || '{}').paths).toEqual(['C:\\new.md']);
+    useTabsStore.setState({ tabs: [], activeTabId: null });
+    await useTabsStore.getState().restoreSession();
+    expect(useTabsStore.getState().tabs.map((t) => t.fileName)).toEqual(['new.md']);
+  });
+
+  it('incognito remains authoritative over the independent restore preference', async () => {
+    useSessionRestoreStore.getState().setEnabled(false);
+    useEphemeralStore.getState().toggle();
+    await useTabsStore.getState().openTab('C:/a.md');
+    useSessionRestoreStore.getState().setEnabled(true);
+    expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
+    useSessionRestoreStore.getState().setEnabled(false);
+    useEphemeralStore.getState().toggle();
+    expect(useSessionRestoreStore.getState().enabled).toBe(false);
     expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
   });
 

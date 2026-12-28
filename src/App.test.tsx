@@ -6,6 +6,8 @@ import { useTabsStore } from './stores/tabsStore';
 import { useEditStore } from './stores/editStore';
 import { useRevisionStore } from './stores/revisionStore';
 import { useToastStore } from './stores/toastStore';
+import { useEphemeralStore } from './stores/ephemeralStore';
+import { useSessionRestoreStore } from './stores/sessionRestoreStore';
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn().mockResolvedValue(vi.fn()),
@@ -118,6 +120,9 @@ describe('App', () => {
       snapshotSource: '',
     });
     useTabsStore.setState({ tabs: [], activeTabId: null });
+    useEphemeralStore.setState({ enabled: false });
+    useSessionRestoreStore.setState({ enabled: true });
+    invokeMock.mockClear();
     invokeMock.mockResolvedValue([]);
   });
 
@@ -148,6 +153,29 @@ describe('App', () => {
     });
     const s = useTabsStore.getState();
     expect(s.activeTabId).toBe(s.tabs[0].id);
+  });
+
+  it('starts clean when restore is disabled but opens an explicit file and records recent history', async () => {
+    useSessionRestoreStore.getState().setEnabled(false);
+    localStorage.setItem('mdpp.openTabs.v1', JSON.stringify({
+      paths: ['C:/old.md'], activePath: 'C:/old.md',
+    }));
+    invokeMock.mockImplementation(async (command) => {
+      if (command === 'get_startup_files') return ['C:/new.md'];
+      if (command === 'read_text_file') return '# New';
+      return [];
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useTabsStore.getState().tabs.map((t) => t.fileName)).toEqual(['new.md']);
+      expect(invokeMock).toHaveBeenCalledWith('add_recent', expect.objectContaining({
+        file: expect.objectContaining({ name: 'new.md' }),
+      }));
+    });
+    expect(localStorage.getItem('mdpp.openTabs.v1')).toBeNull();
+    expect(useEphemeralStore.getState().enabled).toBe(false);
   });
 
   it('toasts a distinct message when exporting from edit vs revision preview', async () => {

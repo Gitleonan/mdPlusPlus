@@ -52,7 +52,7 @@ In the era of **Vibe Coding**, AI-generated code is everywhere — and so are `.
 - 📤 **Multi-format export** — Export to PDF, standalone HTML, or raw Markdown
 - 🕶️ **Ephemeral sessions** — Temporary reading without session persistence; tabs are not restored after closing
 - 🚀 **Multiple entry points** — Right-click association / drag-and-drop / file dialog / recent files
-- 💾 **Session restore** — Reopens all tabs from last session after restart
+- 💾 **Session restore** — Reopens tabs by default after restart; toggle under More → Restore tabs on startup without affecting recent files or annotations
 
 #### UI & Themes
 - 🌗 **Dark & Light** — Light / Dark / System themes; one-key toggle (`Ctrl+Shift+T`)
