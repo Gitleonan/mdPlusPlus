@@ -80,7 +80,9 @@ export function UpdateDialog() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, locked, closeDialog]);
 
-  const percent = progress === null ? null : Math.round(progress * 100);
+  const percent = progress === null || !Number.isFinite(progress)
+    ? null
+    : Math.round(Math.max(0, Math.min(progress, 1)) * 100);
 
   return (
     <AnimatePresence>
@@ -168,27 +170,29 @@ export function UpdateDialog() {
                     <h3 className="update-title" id="update-modal-title">
                       正在下载更新
                     </h3>
-                    <p className="update-sub">
-                      {formatBytes(downloaded)}
-                      {total ? ` / ${formatBytes(total)}` : ''}
-                      {percent !== null ? `　${percent}%` : ''}
-                    </p>
-
-                    <div className="update-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
-                      {percent === null ? (
-                        <motion.div
-                          className="update-progress-indeterminate"
-                          animate={reduce ? undefined : { x: ['-40%', '140%'] }}
-                          transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-                        />
-                      ) : (
-                        <motion.div
-                          className="update-progress-fill"
-                          initial={false}
-                          animate={{ width: `${percent}%` }}
-                          transition={{ type: 'spring', stiffness: 120, damping: 26, restDelta: 0.5 }}
-                        />
-                      )}
+                    <div className="update-progress">
+                      <div className="update-progress-label">
+                        <span>{formatBytes(downloaded)}{total ? ` / ${formatBytes(total)}` : ''}</span>
+                        <span className="update-progress-percent">{percent === null ? '下载中' : `${percent}%`}</span>
+                      </div>
+                      <div
+                        className="update-progress-track"
+                        role="progressbar"
+                        aria-label="更新下载进度"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={percent ?? undefined}
+                      >
+                        {percent === null ? (
+                          <div key="indeterminate" className="update-progress-indeterminate" />
+                        ) : (
+                          <div
+                            key="determinate"
+                            className="update-progress-fill"
+                            style={{ width: `${percent}%` }}
+                          />
+                        )}
+                      </div>
                     </div>
                     <p className="update-hint">下载完成后会自动重启应用以完成安装。</p>
                   </div>

@@ -3148,30 +3148,65 @@ body.is-hscroll-dragging {
   word-break: break-word;
 }
 
+.update-progress {
+  margin-top: 18px;
+}
+
+.update-progress-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.update-progress-percent {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 .update-progress-track {
   position: relative;
   height: 6px;
-  margin: 18px 0 0;
+  margin-top: 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   overflow: hidden;
 }
 
+/* 确定进度固定在轨道左端；不复用不确定进度的水平位移动画。 */
 .update-progress-fill {
-  height: 100%;
-  border-radius: 999px;
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 62%, #a78bfa));
-  /* 末端的柔和光晕，让进度条看起来是"活"的 */
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 45%, transparent);
+  transition: width 150ms ease-out;
 }
 
 .update-progress-indeterminate {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset: 0 auto 0 0;
   width: 34%;
-  border-radius: 999px;
+  border-radius: inherit;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: updateProgressSweep 1.4s ease-in-out infinite;
+}
+
+@keyframes updateProgressSweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(295%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-progress-fill { transition: none; }
+  .update-progress-indeterminate { animation: none; left: 33%; }
+  .update-spin { animation: none; }
 }
 
 .update-hint {

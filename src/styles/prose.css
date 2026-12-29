@@ -264,6 +264,11 @@
   background: var(--surface-raised);
 }
 
+/* 手动缩小列宽后仍填满滚动容器；增加列宽可继续横向滚动。 */
+.md-content .table-scroll > table {
+  min-width: 100%;
+}
+
 .md-content table {
   width: 100%;
   border-collapse: collapse;

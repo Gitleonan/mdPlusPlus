@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { attachTableScrollbar } from './table-scrollbar';
 
 function setupDom(scrollWidth = 600, clientWidth = 300) {
@@ -20,6 +20,8 @@ describe('attachTableScrollbar', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('滚动条插在表格最上方', () => {
     const { scroll, strip } = setupDom();
@@ -48,4 +50,29 @@ describe('attachTableScrollbar', () => {
     await nextFrame();
     expect(thumb.style.transform).toBe('translateX(150px)'); // (300/300) * (300-150)
   });
+
+  it('列宽改变但外框不变时，重新计算横向滚动条', async () => {
+    let notify = () => {};
+    const observe = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { notify = callback; }
+      observe = observe;
+    });
+    const { scroll, strip, thumb } = setupDom(300, 300);
+    expect(observe).toHaveBeenCalledWith(scroll);
+    expect(observe).toHaveBeenCalledWith(scroll.querySelector('table'));
+    expect(strip).toHaveClass('is-hidden');
+
+    Object.defineProperty(scroll, 'scrollWidth', { configurable: true, value: 600 });
+    notify();
+    await nextFrame();
+    expect(strip).not.toHaveClass('is-hidden');
+    expect(thumb.style.width).toBe('150px');
+
+    Object.defineProperty(scroll, 'scrollWidth', { configurable: true, value: 300 });
+    notify();
+    await nextFrame();
+    expect(strip).toHaveClass('is-hidden');
+  });
+
 });

@@ -43,7 +43,13 @@ export function attachTableScrollbar(scroll: HTMLElement): void {
   };
 
   scroll.addEventListener('scroll', schedule, { passive: true });
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(schedule).observe(scroll);
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(schedule);
+    observer.observe(scroll);
+    // 拖拽列宽时，表格尺寸可变而 scroll 容器尺寸不变。
+    const table = scroll.querySelector('table');
+    if (table) observer.observe(table);
+  }
 
   // 点击轨道：直接跳到对应位置
   strip.addEventListener('pointerdown', (e) => {
