@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useCallback, useState } from 'react';
 import { useTabsStore } from '../../stores/tabsStore';
 import { useEditStore } from '../../stores/editStore';
 import { useToastStore } from '../../stores/toastStore';
@@ -10,6 +10,7 @@ import { normalizePathKey } from '../../utils/path';
 import { normalizeQuote } from '../../features/annotations/anchor';
 import { renderMarkdownDocument } from '../../features/markdown/render';
 import { benchTypingEnd, benchTypingStart } from '../../features/bench/bench';
+import { VisualEditor } from './VisualEditor';
 
 /** 同一路径的写盘任务串行化，防止跨编辑会话的旧写入反超覆盖新写入。 */
 const saveQueueByPath = new Map<string, Promise<void>>();
@@ -143,6 +144,8 @@ export function Editor() {
   const activeTab = useTabsStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const isDirty = useEditStore((s) => s.isDirty);
   const setDirty = useEditStore((s) => s.setDirty);
+  const [mode, setMode] = useState<'visual' | 'source'>('visual');
+  const [visualSource, setVisualSource] = useState(() => normalizeEol(activeTab?.source ?? ''));
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const clearSaveTimer = useCallback(() => {
@@ -205,6 +208,7 @@ export function Editor() {
       syncedTabIdRef.current = activeTab.id;
       syncedSourceRef.current = normalized;
       textareaRef.current.value = normalized;
+      setVisualSource(normalized);
       // 先填满 <pre> 再恢复 scrollTop，避免 <pre> 还是空内容时 scrollTop 被浏览器钳制到 0。
       updateHighlight(normalized);
       const scrollTop = useTabsStore.getState().getScrollTop(activeTab.id);
@@ -216,14 +220,19 @@ export function Editor() {
     }
   }, [activeTab?.id, activeTab?.source, isDirty, updateHighlight, setDirty, clearSaveTimer]);
 
-  const handleChange = useCallback(() => {
+  const recordDraft = useCallback((val: string) => {
     setDirty(true);
     editRevisionRef.current += 1;
     clearSaveTimer();
     setSaveState((prev) => (prev === 'saved' ? 'idle' : prev));
-    const val = textareaRef.current?.value ?? '';
     // 记录用户当前草稿，避免后续 effect 把它误判为外部变更。
     syncedSourceRef.current = val;
+    if (mode === 'visual') setVisualSource(val);
+  }, [setDirty, clearSaveTimer, mode]);
+
+  const handleChange = useCallback(() => {
+    const val = textareaRef.current?.value ?? '';
+    recordDraft(val);
     cancelAnimationFrame(rafRef.current);
     if (composingRef.current) {
       updateHighlight(val);
@@ -240,7 +249,7 @@ export function Editor() {
       updateHighlight(latest);
       benchTypingEnd(typingStart);
     });
-  }, [setDirty, updateHighlight, clearSaveTimer]);
+  }, [recordDraft, updateHighlight]);
 
   const handleCompositionStart = useCallback(() => {
     composingRef.current = true;
@@ -355,6 +364,7 @@ export function Editor() {
   // Ctrl+S / ⌘+S 快捷键
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       const mod = isMac() ? e.metaKey : e.ctrlKey;
       if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -365,6 +375,26 @@ export function Editor() {
     return () => window.removeEventListener('keydown', onKey);
   }, [handleSave]);
 
+  useLayoutEffect(() => {
+    if (mode !== 'source' || !activeTab || !textareaRef.current) return;
+    textareaRef.current.scrollTop = useTabsStore.getState().getScrollTop(activeTab.id);
+    syncHighlightScroll(textareaRef.current, preRef.current);
+  }, [mode, activeTab?.id]);
+
+  const selectMode = (next: 'visual' | 'source') => {
+    const draft = textareaRef.current?.value ?? '';
+    if (next === 'visual') setVisualSource(draft);
+    else updateHighlight(draft);
+    setMode(next);
+  };
+  const handleVisualChange = (next: string) => {
+    if (!textareaRef.current || textareaRef.current.value === next) return;
+    textareaRef.current.value = next;
+    // No full-source highlighting while a table cell is being edited. Rebuild once on source-mode entry.
+    cancelAnimationFrame(rafRef.current);
+    recordDraft(next);
+  };
+
   if (!activeTab) return null;
 
   return (
@@ -372,6 +402,10 @@ export function Editor() {
       <div className="editor-toolbar">
         <span className="editor-filename">{activeTab.fileName}</span>
         {isDirty && <span className="editor-dirty">● 未保存</span>}
+        <div className="editor-mode-switch" role="group" aria-label="编辑方式">
+          <button type="button" aria-pressed={mode === 'visual'} onClick={() => selectMode('visual')}>可视化</button>
+          <button type="button" aria-pressed={mode === 'source'} onClick={() => selectMode('source')}>源码</button>
+        </div>
         <button
           className={`editor-save-btn ${saveState === 'saved' ? 'editor-save-btn-done' : ''} ${saveState === 'saving' ? 'editor-save-btn-saving' : ''}`}
           onClick={() => { void handleSave(); }}
@@ -388,7 +422,11 @@ export function Editor() {
           退出编辑
         </button>
       </div>
-      <div className="editor-viewport">
+      {mode === 'visual' && <VisualEditor key={activeTab.id} source={syncedTabIdRef.current === activeTab.id ? visualSource : normalizeEol(activeTab.source)} filePath={activeTab.filePath}
+        onChange={handleVisualChange} onSourceMode={() => selectMode('source')}
+        scrollTop={useTabsStore.getState().getScrollTop(activeTab.id)}
+        onScroll={top => useTabsStore.getState().setScrollTop(activeTab.id, top)} />}
+      <div className={`editor-viewport ${mode === 'visual' ? 'editor-viewport-hidden' : ''}`} aria-hidden={mode === 'visual'}>
         <pre
           ref={preRef}
           className="editor-highlight"

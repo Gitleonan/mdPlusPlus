@@ -73,6 +73,112 @@ describe('Editor', () => {
     vi.useRealTimers();
   });
 
+  it('edits the requested table cell in place and saves the original CRLF document', async () => {
+    const source = '# 采购报告\r\n\r\n| 项目 | 备注 |\r\n| --- | :---: |\r\n| 原料 | 原备注 |\r\n\r\n正文保留\r\n';
+    useTabsStore.setState({ tabs: [tabFixture({ source })] });
+    useEditStore.setState({ isEditing: true });
+    const { container, getByLabelText, getByRole } = render(<Editor />);
+    expect(getByRole('button', { name: '可视化' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(container.querySelector('.visual-editor td:nth-child(2)')!);
+    const input = getByLabelText('第 1 行第 2 列') as HTMLTextAreaElement;
+    expect(input.value).toBe('原备注');
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: '已核验 | 通过' } });
+    expect(useEditStore.getState().isDirty).toBe(true);
+    await act(async () => { fireEvent.click(container.querySelector('.editor-save-btn')!); });
+    expect(writeFile).toHaveBeenCalledWith('C:\\doc.md', source.replace('原备注', '已核验 \\| 通过'));
+    fireEvent.click(getByRole('button', { name: '完成' }));
+    expect(container.querySelector('.visual-editor td:nth-child(2)')?.textContent).toBe('已核验 | 通过');
+    fireEvent.click(getByRole('button', { name: /^源码$/ }));
+    expect(container.querySelector<HTMLTextAreaElement>('.editor-textarea')?.value).toContain('已核验 \\| 通过');
+  });
+
+  it('keeps table focus during typing, moves by Tab and Enter, and supports row/column changes and reset', () => {
+    const source = '| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |';
+    useTabsStore.setState({ tabs: [tabFixture({ source })] });
+    const { container, getByLabelText, getByRole } = render(<Editor />);
+    fireEvent.click(container.querySelector('.visual-editor td')!);
+    const input = getByLabelText('第 1 行第 1 列') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '中文' } });
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(document.activeElement).toBe(getByLabelText('第 1 行第 2 列'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    expect(document.activeElement).toBe(getByLabelText('第 2 行第 2 列'));
+    fireEvent.click(getByRole('button', { name: '+ 行' }));
+    expect(getByLabelText('第 3 行第 2 列')).toBeInTheDocument();
+    fireEvent.click(getByRole('button', { name: '+ 列' }));
+    expect(getByLabelText('第 3 行第 3 列')).toBeInTheDocument();
+    fireEvent.click(getByRole('button', { name: '− 列' }));
+    expect(container.querySelectorAll('.block-table-scroll th')).toHaveLength(2);
+    fireEvent.click(getByRole('button', { name: '− 行' }));
+    expect(container.querySelectorAll('.block-table-scroll tbody tr')).toHaveLength(2);
+    fireEvent.click(getByRole('button', { name: '还原本块' }));
+    expect(container.querySelector<HTMLTextAreaElement>('.editor-textarea')!.value).toBe(source);
+  });
+
+  it('preserves edits when switching visual and source mode and accepts a second block edit', () => {
+    const source = '# 标题\n\n| A | B |\n| --- | --- |\n| x | y |\n\n段落';
+    useTabsStore.setState({ tabs: [tabFixture({ source })] });
+    const { container, getByLabelText, getByRole } = render(<Editor />);
+    fireEvent.click(container.querySelector('.visual-editor td:nth-child(2)')!);
+    fireEvent.change(getByLabelText('第 1 行第 2 列'), { target: { value: '新值' } });
+    fireEvent.click(getByRole('button', { name: /^源码$/ }));
+    const textarea = container.querySelector<HTMLTextAreaElement>('.editor-textarea')!;
+    expect(textarea.value).toContain('新值');
+    fireEvent.change(textarea, { target: { value: textarea.value.replace('段落', '新段落') } });
+    fireEvent.click(getByRole('button', { name: '可视化' }));
+    expect(container.querySelector('.visual-editor p')?.textContent).toBe('新段落');
+    fireEvent.click(container.querySelector('.visual-editor p')!);
+    fireEvent.change(getByLabelText('编辑当前内容块'), { target: { value: '第三次修改' } });
+    fireEvent.click(getByRole('button', { name: '完成' }));
+    expect(textarea.value).toBe(source.replace('| x | y |', '| x | 新值 |').replace('段落', '第三次修改'));
+  });
+
+  it('edits a heading and a list item without changing their Markdown markers or sibling content', () => {
+    const source = '## 原标题 ##\n\n- 第一项\n- 第二项\n\n尾部';
+    useTabsStore.setState({ tabs: [tabFixture({ source })] });
+    const { container, getByLabelText, getByRole } = render(<Editor />);
+    fireEvent.click(container.querySelector('.visual-editor h2')!);
+    expect(getByLabelText('编辑当前内容块')).toHaveValue('原标题');
+    fireEvent.change(getByLabelText('编辑当前内容块'), { target: { value: '新标题' } });
+    fireEvent.click(getByRole('button', { name: '完成' }));
+    fireEvent.click(container.querySelector('.visual-editor li')!);
+    expect(getByLabelText('编辑当前内容块')).toHaveValue('第一项');
+    fireEvent.change(getByLabelText('编辑当前内容块'), { target: { value: '新列表项' } });
+    fireEvent.click(getByRole('button', { name: '完成' }));
+    expect(container.querySelector<HTMLTextAreaElement>('.editor-textarea')!.value).toBe(source.replace('原标题', '新标题').replace('第一项', '新列表项'));
+  });
+
+  it('does not allow a discarded active table to overwrite an externally refreshed file', async () => {
+    const source = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+    useTabsStore.setState({ tabs: [tabFixture({ source })] });
+    useEditStore.setState({ isEditing: true });
+    const { container, getByLabelText, queryByLabelText } = render(<Editor />);
+    fireEvent.click(container.querySelector('.visual-editor td')!);
+    fireEvent.change(getByLabelText('第 1 行第 1 列'), { target: { value: 'draft' } });
+    const reload = useTabsStore.getState().reloadTab('tab-1');
+    act(() => useDiscardConfirmStore.getState().resolve(true));
+    await act(async () => { await reload; });
+    expect(queryByLabelText('第 1 行第 1 列')).not.toBeInTheDocument();
+    expect(container.querySelector<HTMLTextAreaElement>('.editor-textarea')?.value).toBe('# refreshed');
+    expect(container.querySelector('.visual-editor h1')?.textContent).toBe('refreshed');
+  });
+
+  it('does not treat Chinese IME confirmation as navigation, and keeps the typed draft', () => {
+    const source = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+    useTabsStore.setState({ tabs: [tabFixture({ source })] });
+    const { container, getByLabelText } = render(<Editor />);
+    fireEvent.click(container.querySelector('.visual-editor td')!);
+    const input = getByLabelText('第 1 行第 1 列') as HTMLTextAreaElement;
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: '中文' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(document.activeElement).toBe(input);
+    fireEvent.compositionEnd(input);
+    expect(container.querySelector<HTMLTextAreaElement>('.editor-textarea')?.value).toContain('| 中文 | 2 |');
+  });
+
   it('starts at the preview scroll position when entering edit mode', () => {
     useTabsStore.getState().setScrollTop('tab-1', 320);
     const { container } = render(<Editor />);

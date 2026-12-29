@@ -48,7 +48,7 @@ In the era of **Vibe Coding**, AI-generated code is everywhere — and so are `.
 - 🗂️ **Multi-tab** — Browser-style tabs with drag-to-reorder; each tab remembers its scroll position
 - ♻️ **Automatic tab cleanup** — Set a tab limit in More → Tab auto-cleanup; oldest-unviewed tabs close when exceeded
 - 🔍 **Full-text search** — `Ctrl+F` floating search bar; highlights all matches with up/down navigation
-- ✏️ **Quick editing** — `Ctrl+E` toggles edit mode with syntax highlighting; `Ctrl+S` to save
+- ✏️ **Lightweight visual editing** — Press `Ctrl+E`, edit table cells, headings, paragraphs or list items in place; Tab between cells, add/remove rows or columns, resize columns, switch to full Markdown source, and save with `Ctrl+S`.
 - 📤 **Multi-format export** — Export to PDF, standalone HTML, or raw Markdown
 - 🕶️ **Ephemeral sessions** — Temporary reading without session persistence; tabs are not restored after closing
 - 🚀 **Multiple entry points** — Right-click association / drag-and-drop / file dialog / recent files

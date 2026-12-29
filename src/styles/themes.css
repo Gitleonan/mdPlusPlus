@@ -3800,3 +3800,36 @@ body.is-hscroll-dragging {
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
   }
 }
+
+/* Lightweight embedded block editing; the original textarea remains the shared draft. */
+.editor-viewport-hidden { display: none; }
+.editor-mode-switch { display: flex; flex-shrink: 0; padding: 2px; gap: 2px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.editor-mode-switch button { border: 0; padding: 3px 9px; font: 500 12px var(--font-ui); color: var(--fg-muted); background: transparent; border-radius: 4px; cursor: pointer; }
+.editor-mode-switch button[aria-pressed="true"] { background: var(--surface-raised); color: var(--accent); box-shadow: var(--shadow-sm); }
+.visual-editor-shell { min-height: 0; flex: 1; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+.visual-editor-hint { flex-shrink: 0; display: flex; justify-content: space-between; gap: 10px; padding: 7px 16px; font-size: 12px; color: var(--fg-muted); border-bottom: 1px solid var(--border); }
+.visual-editor { min-height: 0; scroll-behavior: auto; }
+.visual-editor :is(p,h1,h2,h3,h4,h5,h6,li,td,th)[data-line-start]:hover, .visual-editor table[data-line-start]:hover { cursor: text; }
+.visual-editor > :is(p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote)[data-line-start]:hover { outline: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 5px; border-radius: 4px; }
+.visual-editor [hidden] { display: none !important; }
+.visual-empty { margin: 16px; color: var(--accent); background: var(--bg-secondary); border: 1px dashed var(--border); padding: 12px; border-radius: 8px; cursor: pointer; }
+.block-edit-host { margin: 14px 0; }
+.block-edit-panel { min-width: 0; border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 10px; padding: 9px; background: var(--surface-raised); box-shadow: var(--shadow-sm); }
+.block-edit-toolbar,.block-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; color: var(--fg-muted); }
+.block-edit-toolbar strong { color: var(--fg); margin-right: auto; }
+.block-edit-toolbar button,.block-table-actions button { font: 500 12px var(--font-ui); color: var(--fg); background: var(--bg-secondary); border: 1px solid var(--border); padding: 4px 9px; border-radius: 6px; cursor: pointer; }
+.block-edit-toolbar button:hover,.block-table-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.block-edit-toolbar button.block-done { background: var(--accent); color: white; border-color: var(--accent); }
+.block-table-actions button:disabled { opacity: .35; cursor: not-allowed; }
+.block-source-input { width: 100%; resize: vertical; padding: 10px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: 14px/1.65 var(--font-mono); outline-color: var(--accent); }
+.block-table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 7px; }
+.visual-editor .block-table-scroll :is(th,td) { padding: 0; min-width: 84px; vertical-align: top; }
+.block-table-scroll textarea { display: block; box-sizing: border-box; width: 100%; padding: 9px 12px; min-height: 52px; resize: vertical; background: transparent; color: var(--fg); font: inherit; outline: none; border: none; overflow-wrap: anywhere; }
+.block-table-scroll th textarea { font-weight: 600; }
+.block-table-scroll .block-active-cell { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface-raised)); }
+.block-column-handle { position: absolute; right: 0; top: 0; width: 8px; height: 100%; cursor: col-resize; touch-action: none; }
+.block-column-handle:hover,.block-column-handle:focus-visible { background: color-mix(in srgb,var(--accent) 32%,transparent); }
+.block-table-hint { font-size: 11px; padding: 6px 0 0; color: var(--fg-muted); }
+.visual-editor [data-block-editable="true"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.visual-editor li.block-edit-host { list-style: none; }
+.block-table-scroll textarea { resize: none; }
